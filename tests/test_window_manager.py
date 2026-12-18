@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-import unittest
 from unittest.mock import Mock
 
+import pytest
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from axidev_osk.runtime.window_manager import WindowManager
 from axidev_osk.windows.builder import _WindowInputBlocker
+from support import qt_app
 
 
-class WindowManagerVisibilityTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+class TestWindowManagerVisibility:
+    @pytest.fixture(autouse=True)
+    def _app(self) -> None:
+        qt_app()
 
-    def setUp(self) -> None:
+    @pytest.fixture(autouse=True)
+    def _set_up(self) -> None:
         self.window = Mock()
         self.manager = WindowManager({"window:keyboard": lambda: self.window})
         self.manager.get_or_create("window:keyboard")
@@ -50,19 +52,19 @@ class WindowManagerVisibilityTests(unittest.TestCase):
         blocker = _WindowInputBlocker(window)
         event = QEvent(QEvent.Type.MouseButtonPress)
 
-        self.assertFalse(blocker.eventFilter(ghost, event))
-        self.assertTrue(blocker.eventFilter(normal_key, event))
-        self.assertTrue(blocker.eventFilter(window, event))
+        assert not blocker.eventFilter(ghost, event)
+        assert blocker.eventFilter(normal_key, event)
+        assert blocker.eventFilter(window, event)
 
     def test_windows_are_built_lazily(self) -> None:
         built: list[object] = []
         manager = WindowManager({"pad": lambda: built.append(None) or self.window})
 
-        self.assertIsNone(manager.get("pad"))
-        self.assertIs(manager.get_or_create("pad"), self.window)
-        self.assertIs(manager.get_or_create("pad"), self.window)
-        self.assertEqual(built, [None])
-        with self.assertRaisesRegex(ValueError, "No window named 'nope'"):
+        assert manager.get("pad") is None
+        assert manager.get_or_create("pad") is self.window
+        assert manager.get_or_create("pad") is self.window
+        assert built == [None]
+        with pytest.raises(ValueError, match="No window named 'nope'"):
             manager.get_or_create("nope")
 
     def test_close_releases_and_forgets_every_window(self) -> None:
@@ -73,15 +75,11 @@ class WindowManagerVisibilityTests(unittest.TestCase):
 
         manager.close("a")
 
-        self.assertIsNone(manager.get("a"))
+        assert manager.get("a") is None
         self.window.release_platform_resources.assert_called_once_with()
         self.window.deleteLater.assert_called_once_with()
         self.window.close.assert_not_called()
 
         manager.close_all()
-        self.assertEqual(manager.all_windows(), [])
+        assert manager.all_windows() == []
         other.deleteLater.assert_called_once_with()
-
-
-if __name__ == "__main__":
-    unittest.main()

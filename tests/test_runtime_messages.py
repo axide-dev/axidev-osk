@@ -1,39 +1,40 @@
 from __future__ import annotations
 
 import math
-import unittest
+
+import pytest
 
 from axidev_osk.messages import DataMap, MessageResult, RuntimeAction, RuntimeEvent
 from axidev_osk.runtime.app_messages import window_move_by, window_show
 from axidev_osk.runtime.dispatcher import ACTION_FAILED, ActionFailedArguments, Dispatcher
 
-from support import has_pending
+from support import expect_logs, has_pending
 
 
 def _identity(arguments: DataMap) -> DataMap:
     return arguments
 
 
-class RuntimeMessageTests(unittest.TestCase):
+class TestRuntimeMessage:
     def test_action_copies_nested_arguments(self) -> None:
         source = {"nested": {"items": ["first"]}}
 
         action = RuntimeAction("test.copy", source)
         source["nested"]["items"].append("changed")
 
-        self.assertEqual(action.arguments, {"nested": {"items": ["first"]}})
+        assert action.arguments == {"nested": {"items": ["first"]}}
 
     def test_messages_reject_non_native_data(self) -> None:
-        with self.assertRaisesRegex(TypeError, "unsupported value tuple"):
+        with pytest.raises(TypeError, match="unsupported value tuple"):
             RuntimeAction("test.invalid", {"value": (1, 2)})  # type: ignore[dict-item]
-        with self.assertRaisesRegex(TypeError, "keys must be strings"):
+        with pytest.raises(TypeError, match="keys must be strings"):
             RuntimeEvent("test.invalid", {1: "value"})  # type: ignore[dict-item]
-        with self.assertRaisesRegex(ValueError, "finite numbers"):
+        with pytest.raises(ValueError, match="finite numbers"):
             RuntimeAction("test.invalid", {"value": math.inf})
 
-    def test_names_must_be_lowercase_and_namespaced(self) -> None:
+    def test_names_must_be_lowercase_and_namespaced(self, subtests: pytest.Subtests) -> None:
         for name in ("invalid", "Invalid.name", "invalid-name.value"):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "dot-separated"):
+            with subtests.test(name=name), pytest.raises(ValueError, match="dot-separated"):
                 RuntimeAction(name, {})
 
     def test_duplicate_registration_is_rejected_and_keeps_the_first_handler(self) -> None:
@@ -45,12 +46,12 @@ class RuntimeMessageTests(unittest.TestCase):
             return []
 
         dispatcher.register_action("test.once", _identity, first)
-        with self.assertRaisesRegex(ValueError, "already registered"):
+        with pytest.raises(ValueError, match="already registered"):
             dispatcher.register_action("test.once", _identity, first)
 
         dispatcher.dispatch(RuntimeAction("test.once", {}))
 
-        self.assertEqual(calls, ["first"])
+        assert calls == ["first"]
 
     def test_a_dispatched_batch_runs_in_order_before_follow_ups(self) -> None:
         dispatcher = Dispatcher()
@@ -64,7 +65,7 @@ class RuntimeMessageTests(unittest.TestCase):
         dispatcher.register_action("test.step", _identity, run)
         dispatcher.dispatch(RuntimeAction("test.step", {"name": "a"}), RuntimeAction("test.step", {"name": "b"}))
 
-        self.assertEqual(order, ["a", "b", "a-child", "b-child"])
+        assert order == ["a", "b", "a-child", "b-child"]
 
     def test_follow_ups_returned_as_a_generator_run(self) -> None:
         dispatcher = Dispatcher()
@@ -78,9 +79,9 @@ class RuntimeMessageTests(unittest.TestCase):
         dispatcher.register_action("test.step", _identity, run)
         dispatcher.dispatch(RuntimeAction("test.step", {"name": "a"}))
 
-        self.assertEqual(order, ["a", "b", "c"])
+        assert order == ["a", "b", "c"]
 
-    def test_a_closed_dispatcher_drops_waiting_and_later_messages(self) -> None:
+    def test_a_closed_dispatcher_drops_waiting_and_later_messages(self, caplog: pytest.LogCaptureFixture) -> None:
         dispatcher = Dispatcher()
         order: list[str] = []
 
@@ -93,14 +94,14 @@ class RuntimeMessageTests(unittest.TestCase):
             return []
 
         dispatcher.register_action("test.step", _identity, run)
-        with self.assertLogs("axidev_osk.runtime.dispatcher", level="INFO"):
+        with expect_logs(caplog, "INFO", "axidev_osk.runtime.dispatcher"):
             dispatcher.dispatch(
                 RuntimeAction("test.step", {"name": "close"}), RuntimeAction("test.step", {"name": "waiting"})
             )
             dispatcher.dispatch(RuntimeAction("test.step", {"name": "later"}))
 
-        self.assertEqual(order, ["close"])
-        self.assertFalse(has_pending(dispatcher))
+        assert order == ["close"]
+        assert not has_pending(dispatcher)
 
     def test_handler_results_keep_fifo_order(self) -> None:
         dispatcher = Dispatcher()
@@ -126,7 +127,7 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.dispatch(RuntimeAction("test.start", {}))
 
-        self.assertEqual(order, ["action", "first", "second", "first"])
+        assert order == ["action", "first", "second", "first"]
 
     def test_action_decode_failure_emits_arguments_and_continues(self) -> None:
         dispatcher = Dispatcher()
@@ -136,7 +137,7 @@ class RuntimeMessageTests(unittest.TestCase):
             raise ValueError("bad field")
 
         def unused(_arguments: DataMap) -> MessageResult:
-            self.fail("invalid action reached its handler")
+            pytest.fail("invalid action reached its handler")
 
         def record_failure(arguments: ActionFailedArguments) -> MessageResult:
             failures.append(arguments)
@@ -147,12 +148,12 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.dispatch(RuntimeAction("test.failure", {"secret": "included"}))
 
-        self.assertEqual(len(failures), 1)
-        self.assertEqual(failures[0].action, "test.failure")
-        self.assertEqual(failures[0].arguments, {"secret": "included"})
-        self.assertEqual(failures[0].stage, "decode")
-        self.assertEqual(failures[0].exception_type, "ValueError")
-        self.assertEqual(failures[0].message, "bad field")
+        assert len(failures) == 1
+        assert failures[0].action == "test.failure"
+        assert failures[0].arguments == {"secret": "included"}
+        assert failures[0].stage == "decode"
+        assert failures[0].exception_type == "ValueError"
+        assert failures[0].message == "bad field"
 
     def test_unknown_action_emits_action_failed(self) -> None:
         dispatcher = Dispatcher()
@@ -166,8 +167,8 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.dispatch(RuntimeAction("test.missing", {"value": 1}))
 
-        self.assertEqual(failures[0].stage, "lookup")
-        self.assertEqual(failures[0].arguments, {"value": 1})
+        assert failures[0].stage == "lookup"
+        assert failures[0].arguments == {"value": 1}
 
     def test_action_handler_failure_emits_action_failed(self) -> None:
         dispatcher = Dispatcher()
@@ -185,8 +186,8 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.dispatch(RuntimeAction("test.execute", {"value": 2}))
 
-        self.assertEqual(failures[0].stage, "execute")
-        self.assertEqual(failures[0].arguments, {"value": 2})
+        assert failures[0].stage == "execute"
+        assert failures[0].arguments == {"value": 2}
 
     def test_invalid_handler_result_does_not_enqueue_partial_results(self) -> None:
         dispatcher = Dispatcher()
@@ -211,16 +212,16 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.dispatch(RuntimeAction("test.partial", {}))
 
-        self.assertEqual(handled, [])
-        self.assertEqual(failures[0].stage, "execute")
+        assert handled == []
+        assert failures[0].stage == "execute"
 
     def test_builtin_constructor_validates_arguments_immediately(self) -> None:
-        with self.assertRaisesRegex(ValueError, "must not be empty"):
+        with pytest.raises(ValueError, match="must not be empty"):
             window_show("")
-        with self.assertRaisesRegex(TypeError, "must be an integer"):
+        with pytest.raises(TypeError, match="must be an integer"):
             window_move_by("window:keyboard", 1.5, 0)  # type: ignore[arg-type]
 
-    def test_event_handler_failure_still_runs_the_other_handlers_and_the_queue(self) -> None:
+    def test_event_handler_failure_still_runs_the_other_handlers_and_the_queue(self, caplog: pytest.LogCaptureFixture) -> None:
         dispatcher = Dispatcher()
         order: list[str] = []
         dispatcher.register_event("test.source", _identity)
@@ -246,10 +247,10 @@ class RuntimeMessageTests(unittest.TestCase):
         dispatcher.add_event_handler("test.source", skipped)
         dispatcher.add_event_handler("test.followup", followup)
 
-        with self.assertLogs("axidev_osk.runtime.dispatcher", level="ERROR"):
+        with expect_logs(caplog, "ERROR", "axidev_osk.runtime.dispatcher"):
             dispatcher.dispatch(RuntimeEvent("test.source", {}))
 
-        self.assertEqual(order, ["first", "skipped", "followup"])
+        assert order == ["first", "skipped", "followup"]
 
     def test_idle_actions_wait_for_the_queue_and_run_in_arrival_order(self) -> None:
         dispatcher = Dispatcher()
@@ -270,8 +271,8 @@ class RuntimeMessageTests(unittest.TestCase):
             RuntimeAction("test.step", {"name": "plain"}),
         )
 
-        self.assertEqual(order, ["plain", "idle-a", "after-a", "idle-b"])
-        self.assertFalse(has_pending(dispatcher))
+        assert order == ["plain", "idle-a", "after-a", "idle-b"]
+        assert not has_pending(dispatcher)
 
     def test_idle_actions_wait_for_messages_from_other_threads(self) -> None:
         dispatcher = Dispatcher()
@@ -291,7 +292,7 @@ class RuntimeMessageTests(unittest.TestCase):
         dispatcher.post(RuntimeAction("test.step", {"name": "posted"}))
         dispatcher.dispatch(RuntimeAction("test.idle", {}))
 
-        self.assertEqual(order, ["posted", "idle"])
+        assert order == ["posted", "idle"]
 
     def test_posted_messages_wait_for_the_wake_outside_a_drain(self) -> None:
         dispatcher = Dispatcher()
@@ -302,11 +303,11 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.post(RuntimeAction("test.step", {"name": "posted"}))
 
-        self.assertEqual((order, len(wakes)), ([], 1))
+        assert (order, len(wakes)) == ([], 1)
         dispatcher.process_pending()
-        self.assertEqual(order, ["posted"])
+        assert order == ["posted"]
 
-    def test_unbounded_drain_warns_every_ten_thousand_messages_without_stopping(self) -> None:
+    def test_unbounded_drain_warns_every_ten_thousand_messages_without_stopping(self, caplog: pytest.LogCaptureFixture) -> None:
         dispatcher = Dispatcher()
         handled = 0
 
@@ -319,14 +320,10 @@ class RuntimeMessageTests(unittest.TestCase):
 
         dispatcher.register_action("test.repeat", _identity, repeat)
 
-        with self.assertLogs("axidev_osk.runtime.dispatcher", level="WARNING") as logs:
+        with expect_logs(caplog, "WARNING", "axidev_osk.runtime.dispatcher") as logs:
             dispatcher.dispatch(RuntimeAction("test.repeat", {}))
 
-        self.assertEqual(handled, 20_001)
-        self.assertEqual(len(logs.output), 2)
-        self.assertIn("10000 messages", logs.output[0])
-        self.assertIn("20000 messages", logs.output[1])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert handled == 20_001
+        assert len(logs) == 2
+        assert "10000 messages" in logs[0]
+        assert "20000 messages" in logs[1]

@@ -1,31 +1,32 @@
 from __future__ import annotations
 
-import unittest
+from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+import pytest
 
 from axidev_osk.platform import kwin_input_panel
 
 
-class KWinInputPanelTests(unittest.TestCase):
-    def tearDown(self) -> None:
+class TestKWinInputPanel:
+    @pytest.fixture(autouse=True)
+    def _forget_clients(self) -> Iterator[None]:
+        yield
         kwin_input_panel._clients.clear()
 
     def test_select_output_matches_qt_screen_name(self) -> None:
         first = kwin_input_panel._Output(10, 100, "HDMI-A-1")
         selected = kwin_input_panel._Output(11, 101, "DP-1")
 
-        self.assertIs(
-            kwin_input_panel._select_output((first, selected), "DP-1"),
-            selected,
-        )
+        assert kwin_input_panel._select_output((first, selected), "DP-1") is selected
 
     def test_select_output_rejects_unknown_qt_screen(self) -> None:
         output = kwin_input_panel._Output(10, 100, "HDMI-A-1")
 
-        with self.assertRaisesRegex(
+        with pytest.raises(
             kwin_input_panel.KWinInputPanelError,
-            "available outputs: HDMI-A-1",
+            match="available outputs: HDMI-A-1",
         ):
             kwin_input_panel._select_output((output,), "DP-1")
 
@@ -36,8 +37,8 @@ class KWinInputPanelTests(unittest.TestCase):
             first = kwin_input_panel._client_for_display(library, 42)
             second = kwin_input_panel._client_for_display(library, 42)
 
-        self.assertIs(first, client)
-        self.assertIs(second, client)
+        assert first is client
+        assert second is client
         build.assert_called_once_with(library, 42)
 
     def test_attachment_releases_proxy_once(self) -> None:
@@ -62,16 +63,12 @@ class KWinInputPanelTests(unittest.TestCase):
                 "_roundtrip",
                 side_effect=kwin_input_panel.KWinInputPanelError("roundtrip failed"),
             ),
-            self.assertRaisesRegex(
+            pytest.raises(
                 kwin_input_panel.KWinInputPanelError,
-                "roundtrip failed",
+                match="roundtrip failed",
             ),
         ):
             kwin_input_panel._InputPanelClient(library, 42)
 
         destroyed = [call.args[0].value for call in library.wl_proxy_destroy.call_args_list]
-        self.assertEqual(destroyed, [77])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert destroyed == [77]

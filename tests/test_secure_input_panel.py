@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import unittest
+from types import SimpleNamespace
 from unittest.mock import call, patch
+
+import pytest
 
 from axidev_osk.messages import MessageResult
 from axidev_osk.runtime.app_messages import (
@@ -17,10 +19,14 @@ from axidev_osk.runtime.app_messages import (
 from axidev_osk.runtime.decoding import EmptyArguments, decode_empty
 from axidev_osk.runtime.dispatcher import Dispatcher
 from axidev_osk.services.secure_input_panel import SecureInputPanelWorkerService
+from support import expect_logs
 
 
-class SecureInputPanelWorkerServiceTests(unittest.TestCase):
-    def setUp(self) -> None:
+class TestSecureInputPanelWorkerService:
+    @pytest.fixture(autouse=True)
+    def _set_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # pytest replaces stdin with an object that has no file descriptor.
+        monkeypatch.setattr("sys.stdin", SimpleNamespace(fileno=lambda: 0))
         self.dispatcher = Dispatcher()
         register_app_events(self.dispatcher)
         self.actions: list[str] = []
@@ -54,11 +60,8 @@ class SecureInputPanelWorkerServiceTests(unittest.TestCase):
             self.service._handle_command("PING")
             self.service._handle_command("RELEASE")
 
-        self.assertEqual(self.actions, [SECURE_INPUT_PANEL_PREPARE, SECURE_INPUT_PANEL_RELEASE])
-        self.assertEqual(
-            respond.call_args_list,
-            [call("PREPARED"), call("PONG"), call("RELEASED")],
-        )
+        assert self.actions == [SECURE_INPUT_PANEL_PREPARE, SECURE_INPUT_PANEL_RELEASE]
+        assert respond.call_args_list == [call("PREPARED"), call("PONG"), call("RELEASED")]
 
     def test_failed_runtime_action_returns_error(self) -> None:
         self.prepare_error = RuntimeError("failed")
@@ -72,7 +75,7 @@ class SecureInputPanelWorkerServiceTests(unittest.TestCase):
         with patch.object(self.service, "_respond") as respond:
             self.service._handle_command("UNKNOWN")
 
-        self.assertEqual(self.actions, [])
+        assert self.actions == []
         respond.assert_called_once_with("ERROR")
 
     def test_stopped_worker_ignores_late_runtime_events(self) -> None:
@@ -82,7 +85,7 @@ class SecureInputPanelWorkerServiceTests(unittest.TestCase):
 
         respond.assert_not_called()
 
-    def test_supervisor_closing_or_failing_stdin_quits_through_the_queue(self) -> None:
+    def test_supervisor_closing_or_failing_stdin_quits_through_the_queue(self, caplog: pytest.LogCaptureFixture) -> None:
         quits: list[int] = []
 
         def quit_app(arguments: AppQuitArguments) -> MessageResult:
@@ -94,12 +97,8 @@ class SecureInputPanelWorkerServiceTests(unittest.TestCase):
             self.service._read_commands()
         with (
             patch("axidev_osk.services.secure_input_panel.os.read", side_effect=OSError("gone")),
-            self.assertLogs("axidev_osk.services.secure_input_panel", "ERROR"),
+            expect_logs(caplog, "ERROR", "axidev_osk.services.secure_input_panel"),
         ):
             self.service._read_commands()
 
-        self.assertEqual(quits, [0, 1])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert quits == [0, 1]

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import ctypes
 import sys
-import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
+
+import pytest
 
 from axidev_osk.runtime.app_messages import pointer_motion_observed
 
@@ -14,9 +15,10 @@ if sys.platform.startswith("linux"):
     from axidev_osk.services.wayland_relative_pointer import WaylandRelativePointerService
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "Wayland client integration is Linux-only")
-class WaylandRelativePointerServiceTests(unittest.TestCase):
-    def setUp(self) -> None:
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Wayland client integration is Linux-only")
+class TestWaylandRelativePointerService:
+    @pytest.fixture(autouse=True)
+    def _set_up(self) -> None:
         self.service = WaylandRelativePointerService()
         self.dispatcher = Mock()
 
@@ -109,10 +111,7 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
 
         single_shot.assert_called_once()
         callbacks[0]()
-        self.assertEqual(
-            self.dispatcher.dispatch.call_args_list[-1].args[0],
-            pointer_motion_observed(2.0, 1.0),
-        )
+        assert self.dispatcher.dispatch.call_args_list[-1].args[0] == pointer_motion_observed(2.0, 1.0)
 
     def test_motion_timestamp_flushes_aggregated_delta(self) -> None:
         self._activate_drag()
@@ -122,10 +121,7 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
             self.service._on_motion(0, 0, 0, 2_000, 256, 0, 0, 0)
             self.service._on_motion(0, 0, 0, 5_000, 512, 0, 0, 0)
 
-        self.assertEqual(
-            self.dispatcher.dispatch.call_args_list[-1].args[0],
-            pointer_motion_observed(3.0, 0.0),
-        )
+        assert self.dispatcher.dispatch.call_args_list[-1].args[0] == pointer_motion_observed(3.0, 0.0)
 
     def test_drag_end_invalidates_scheduled_motion(self) -> None:
         callbacks: list[object] = []
@@ -169,10 +165,10 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
             self.service.commit_surface(123)
 
         commit_call = library.wl_proxy_marshal_flags.call_args
-        self.assertEqual(commit_call.args[0].value, 123)
-        self.assertEqual(commit_call.args[1].value, 6)
+        assert commit_call.args[0].value == 123
+        assert commit_call.args[1].value == 6
         library.wl_display_flush.assert_called_once()
-        self.assertFalse(hasattr(self.service, "_drag_surface"))
+        assert not hasattr(self.service, "_drag_surface")
 
     def test_start_binds_protocol_and_stop_releases_owned_objects(self) -> None:
         library = self._make_wayland_library()
@@ -184,14 +180,11 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
         library.wl_display_roundtrip.side_effect = roundtrip
         with self._native_environment(library):
             self.service.start(self.dispatcher)
-            self.assertIs(self.service._dispatcher, self.dispatcher)
-            self.assertEqual(self.service._relative_pointer, 41)
+            assert self.service._dispatcher is self.dispatcher
+            assert self.service._relative_pointer == 41
             self.service.stop()
 
-        self.assertEqual(
-            self._cleanup_operations(library),
-            [("protocol", 41), ("protocol", 31), ("registry", 21)],
-        )
+        assert self._cleanup_operations(library) == [("protocol", 41), ("protocol", 31), ("registry", 21)]
 
     def test_start_without_protocol_cleans_registry_and_stays_disabled(self) -> None:
         library = self._make_wayland_library()
@@ -202,34 +195,34 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
             self.service.begin_drag()
             self.service.commit_surface(123)
 
-        self.assertIsNone(self.service._dispatcher)
-        self.assertIsNone(self.service._registry)
-        self.assertEqual(library.wl_proxy_marshal_flags.call_count, marshal_count)
-        self.assertEqual(self._cleanup_operations(library), [("registry", 21)])
+        assert self.service._dispatcher is None
+        assert self.service._registry is None
+        assert library.wl_proxy_marshal_flags.call_count == marshal_count
+        assert self._cleanup_operations(library) == [("registry", 21)]
 
     def test_registry_listener_failure_cleans_registry(self) -> None:
         library = self._make_wayland_library()
         library.wl_proxy_add_listener.return_value = -1
 
-        with self._native_environment(library), self.assertRaisesRegex(
-            RuntimeError, "registry listener registration failed"
+        with self._native_environment(library), pytest.raises(
+            RuntimeError, match="registry listener registration failed"
         ):
             self.service.start(self.dispatcher)
 
-        self.assertIsNone(self.service._registry)
-        self.assertEqual(self._cleanup_operations(library), [("registry", 21)])
+        assert self.service._registry is None
+        assert self._cleanup_operations(library) == [("registry", 21)]
 
     def test_registry_roundtrip_failure_cleans_registry(self) -> None:
         library = self._make_wayland_library()
         library.wl_display_roundtrip.return_value = -1
 
-        with self._native_environment(library), self.assertRaisesRegex(
-            RuntimeError, "registry roundtrip failed"
+        with self._native_environment(library), pytest.raises(
+            RuntimeError, match="registry roundtrip failed"
         ):
             self.service.start(self.dispatcher)
 
-        self.assertIsNone(self.service._registry)
-        self.assertEqual(self._cleanup_operations(library), [("registry", 21)])
+        assert self.service._registry is None
+        assert self._cleanup_operations(library) == [("registry", 21)]
 
     def test_failed_roundtrip_cleans_manager_acquired_by_callback(self) -> None:
         library = self._make_wayland_library()
@@ -239,15 +232,12 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
             return -1
 
         library.wl_display_roundtrip.side_effect = roundtrip
-        with self._native_environment(library), self.assertRaisesRegex(
-            RuntimeError, "registry roundtrip failed"
+        with self._native_environment(library), pytest.raises(
+            RuntimeError, match="registry roundtrip failed"
         ):
             self.service.start(self.dispatcher)
 
-        self.assertEqual(
-            self._cleanup_operations(library),
-            [("protocol", 31), ("registry", 21)],
-        )
+        assert self._cleanup_operations(library) == [("protocol", 31), ("registry", 21)]
 
     def test_relative_pointer_creation_failure_cleans_manager_and_registry(self) -> None:
         library = self._make_wayland_library()
@@ -261,17 +251,14 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
 
         library.wl_display_roundtrip.side_effect = roundtrip
         library.wl_proxy_marshal_flags.side_effect = marshal
-        with self._native_environment(library), self.assertRaisesRegex(
-            RuntimeError, "relative pointer creation failed"
+        with self._native_environment(library), pytest.raises(
+            RuntimeError, match="relative pointer creation failed"
         ):
             self.service.start(self.dispatcher)
 
-        self.assertIsNone(self.service._manager)
-        self.assertIsNone(self.service._registry)
-        self.assertEqual(
-            self._cleanup_operations(library),
-            [("protocol", 31), ("registry", 21)],
-        )
+        assert self.service._manager is None
+        assert self.service._registry is None
+        assert self._cleanup_operations(library) == [("protocol", 31), ("registry", 21)]
 
     def test_relative_pointer_listener_failure_cleans_all_protocol_objects(self) -> None:
         library = self._make_wayland_library()
@@ -282,19 +269,12 @@ class WaylandRelativePointerServiceTests(unittest.TestCase):
 
         library.wl_display_roundtrip.side_effect = roundtrip
         library.wl_proxy_add_listener.side_effect = [0, -1]
-        with self._native_environment(library), self.assertRaisesRegex(
-            RuntimeError, "relative-pointer listener registration failed"
+        with self._native_environment(library), pytest.raises(
+            RuntimeError, match="relative-pointer listener registration failed"
         ):
             self.service.start(self.dispatcher)
 
-        self.assertIsNone(self.service._relative_pointer)
-        self.assertIsNone(self.service._manager)
-        self.assertIsNone(self.service._registry)
-        self.assertEqual(
-            self._cleanup_operations(library),
-            [("protocol", 41), ("protocol", 31), ("registry", 21)],
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert self.service._relative_pointer is None
+        assert self.service._manager is None
+        assert self.service._registry is None
+        assert self._cleanup_operations(library) == [("protocol", 41), ("protocol", 31), ("registry", 21)]

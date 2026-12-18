@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import sys
-import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
 from PySide6.QtTest import QTest
 
 from axidev_osk.messages import DataMap, MessageResult
@@ -17,14 +17,14 @@ from axidev_osk.services.single_instance import ExistingInstanceActivated, Windo
 from support import RecordingBackend, make_test_engine, qt_app
 
 
-class WindowsSingleInstanceServiceTests(unittest.TestCase):
+class TestWindowsSingleInstanceService:
     def test_service_registers_before_runtime_backends(self) -> None:
         registry = ServiceRegistry()
 
         register_services(registry)
 
         services = list(registry.services())
-        self.assertIsInstance(services[0], WindowsSingleInstanceService)
+        assert isinstance(services[0], WindowsSingleInstanceService)
 
     def test_service_is_inactive_off_windows(self) -> None:
         service = WindowsSingleInstanceService(parent=qt_app())
@@ -33,9 +33,9 @@ class WindowsSingleInstanceServiceTests(unittest.TestCase):
         with patch("axidev_osk.services.single_instance.sys.platform", "linux"):
             service.start(engine.dispatcher)
 
-        self.assertIsNone(service._server)
+        assert service._server is None
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows local-server integration test")
+    @pytest.mark.skipif(not sys.platform == "win32", reason="Windows local-server integration test")
     def test_second_launch_activates_primary_instance(self) -> None:
         qt_app()
         engine = make_test_engine(RecordingBackend())
@@ -59,15 +59,11 @@ class WindowsSingleInstanceServiceTests(unittest.TestCase):
         ):
             primary.start(engine.dispatcher)
             try:
-                with self.assertRaises(ExistingInstanceActivated):
+                with pytest.raises(ExistingInstanceActivated):
                     secondary.start(engine.dispatcher)
                 QTest.qWait(100)
             finally:
                 secondary.stop()
                 primary.stop()
 
-        self.assertEqual(activations, [{}])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert activations == [{}]

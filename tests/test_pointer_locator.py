@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+import pytest
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QImage, QRegion
 from PySide6.QtWidgets import QPushButton, QWidget
 
@@ -24,14 +24,14 @@ def _locator_config(**overrides: object) -> PointerLocatorConfig:
     return PointerLocatorConfig(**values)
 
 
-class PointerLocatorPaletteTests(unittest.TestCase):
-    def test_config_rejects_radius_outside_percentage_bounds(self) -> None:
+class TestPointerLocatorPalette:
+    def test_config_rejects_radius_outside_percentage_bounds(self, subtests: pytest.Subtests) -> None:
         for radius_percent in (0, -1, 100.1, float("nan")):
-            with self.subTest(radius_percent=radius_percent):
-                with self.assertRaisesRegex(ValueError, "radius percent"):
+            with subtests.test(radius_percent=radius_percent):
+                with pytest.raises(ValueError, match="radius percent"):
                     _locator_config(radius_percent=radius_percent)
 
-    def test_config_rejects_invalid_gaussian_values(self) -> None:
+    def test_config_rejects_invalid_gaussian_values(self, subtests: pytest.Subtests) -> None:
         invalid_values = (
             {"maximum_opacity_percent": 0, "radius_standard_deviations": 3},
             {"maximum_opacity_percent": 100.1, "radius_standard_deviations": 3},
@@ -39,14 +39,14 @@ class PointerLocatorPaletteTests(unittest.TestCase):
             {"maximum_opacity_percent": 60, "radius_standard_deviations": float("nan")},
         )
         for values in invalid_values:
-            with self.subTest(values=values):
-                with self.assertRaises(ValueError):
+            with subtests.test(values=values):
+                with pytest.raises(ValueError):
                     _locator_config(**values)
 
-    def test_config_rejects_non_finite_or_tiny_standard_deviation_count(self) -> None:
+    def test_config_rejects_non_finite_or_tiny_standard_deviation_count(self, subtests: pytest.Subtests) -> None:
         for value in (float("inf"), float("nan"), 0.099):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, "finite and at least 0.1"):
+            with subtests.test(value=value):
+                with pytest.raises(ValueError, match="finite and at least 0.1"):
                     _locator_config(radius_standard_deviations=value)
 
     def test_gaussian_opacity_has_configured_peak_and_transparent_edge(self) -> None:
@@ -66,13 +66,13 @@ class PointerLocatorPaletteTests(unittest.TestCase):
             radius_standard_deviations=3,
         )
 
-        self.assertAlmostEqual(center, 0.6)
-        self.assertAlmostEqual(halfway, 0.19, delta=0.01)
-        self.assertEqual(edge, 0)
+        assert center == pytest.approx(0.6)
+        assert halfway == pytest.approx(0.19, abs=0.01)
+        assert edge == 0
 
 
-class PointerLocatorWidgetTests(unittest.TestCase):
-    def test_glow_tracks_pointer_inside_host_and_hides_outside(self) -> None:
+class TestPointerLocatorWidget:
+    def test_glow_tracks_pointer_inside_host_and_hides_outside(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         host = QWidget()
         host.resize(400, 200)
@@ -82,27 +82,27 @@ class PointerLocatorWidgetTests(unittest.TestCase):
             _locator_config(),
             host,
         )
-        self.addCleanup(host.close)
+        request.addfinalizer(host.close)
 
         locator.update_from_global_position(host.mapToGlobal(QPoint(200, 100)))
 
-        self.assertTrue(locator.isVisible())
-        self.assertEqual(locator.geometry(), host.rect())
-        self.assertEqual(locator.radius, 60)
-        self.assertTrue(locator.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents))
-        self.assertIsNone(host.graphicsEffect())
+        assert locator.isVisible()
+        assert locator.geometry() == host.rect()
+        assert locator.radius == 60
+        assert locator.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        assert host.graphicsEffect() is None
 
         image = QImage(locator.size(), QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(Qt.GlobalColor.transparent)
         locator.render(image)
-        self.assertAlmostEqual(image.pixelColor(200, 100).alphaF(), 0.6, delta=0.02)
-        self.assertEqual(image.pixelColor(270, 100).alpha(), 0)
+        assert image.pixelColor(200, 100).alphaF() == pytest.approx(0.6, abs=0.02)
+        assert image.pixelColor(270, 100).alpha() == 0
 
         locator.update_from_global_position(host.mapToGlobal(QPoint(500, 100)))
 
-        self.assertFalse(locator.isVisible())
+        assert not locator.isVisible()
 
-    def test_glow_takes_each_widgets_locator_color_and_the_gap_color_elsewhere(self) -> None:
+    def test_glow_takes_each_widgets_locator_color_and_the_gap_color_elsewhere(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         host = QWidget()
         host.resize(220, 80)
@@ -115,21 +115,21 @@ class PointerLocatorWidgetTests(unittest.TestCase):
         host.show()
         app.processEvents()
         locator = PointerLocator(_locator_config(), host)
-        self.addCleanup(host.close)
+        request.addfinalizer(host.close)
 
         locator.update_from_global_position(host.mapToGlobal(QPoint(20, 40)))
-        self.assertEqual(locator.current_color.name(), "#ff0000")
+        assert locator.current_color.name() == "#ff0000"
         locator.update_from_global_position(host.mapToGlobal(QPoint(190, 40)))
-        self.assertEqual(locator.current_color.name(), "#0000ff")
+        assert locator.current_color.name() == "#0000ff"
         locator.update_from_global_position(host.mapToGlobal(QPoint(105, 40)))
-        self.assertEqual(locator.current_color.name(), "#242424")
+        assert locator.current_color.name() == "#242424"
 
         right.hide()
         app.processEvents()
         locator.update_from_global_position(host.mapToGlobal(QPoint(190, 40)))
-        self.assertEqual(locator.current_color.name(), "#242424")
+        assert locator.current_color.name() == "#242424"
 
-    def test_a_shaped_widget_glows_only_inside_its_shape(self) -> None:
+    def test_a_shaped_widget_glows_only_inside_its_shape(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         host = QWidget()
         host.resize(220, 80)
@@ -144,16 +144,16 @@ class PointerLocatorWidgetTests(unittest.TestCase):
         host.show()
         app.processEvents()
         locator = PointerLocator(_locator_config(), host)
-        self.addCleanup(host.close)
+        request.addfinalizer(host.close)
 
         locator.update_from_global_position(host.mapToGlobal(QPoint(100, 40)))
-        self.assertEqual(locator.current_color.name(), "#0000ff")
+        assert locator.current_color.name() == "#0000ff"
         locator.update_from_global_position(host.mapToGlobal(QPoint(150, 40)))
-        self.assertEqual(locator.current_color.name(), "#242424")
+        assert locator.current_color.name() == "#242424"
         locator.update_from_global_position(host.mapToGlobal(QPoint(40, 40)))
-        self.assertEqual(locator.current_color.name(), "#ff0000")
+        assert locator.current_color.name() == "#ff0000"
 
-    def test_stale_wayland_position_cannot_restore_glow_after_leave(self) -> None:
+    def test_stale_wayland_position_cannot_restore_glow_after_leave(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         host = QWidget()
         host.resize(400, 200)
@@ -163,17 +163,17 @@ class PointerLocatorWidgetTests(unittest.TestCase):
             _locator_config(),
             host,
         )
-        self.addCleanup(host.close)
+        request.addfinalizer(host.close)
         inside = host.mapToGlobal(QPoint(200, 100))
         locator.update_from_global_position(inside)
-        self.assertTrue(locator.isVisible())
+        assert locator.isVisible()
 
         app.sendEvent(host, QEvent(QEvent.Type.Leave))
         with patch("axidev_osk.components.pointer_locator.QCursor.pos", return_value=inside):
             locator._poll_cursor()
-            self.assertFalse(locator.isVisible())
-            self.assertFalse(locator._timer.isActive())
+            assert not locator.isVisible()
+            assert not locator._timer.isActive()
             app.sendEvent(host, QEvent(QEvent.Type.Enter))
 
-        self.assertTrue(locator.isVisible())
-        self.assertTrue(locator._timer.isActive())
+        assert locator.isVisible()
+        assert locator._timer.isActive()

@@ -9,8 +9,7 @@ the cells, legends, and outputs are still the original measurements.
 
 from __future__ import annotations
 
-import unittest
-
+import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QGridLayout, QPushButton
 
@@ -47,7 +46,7 @@ def _keyboard_shown() -> RuntimeEvent:
 
 
 class DefaultProfileHarness:
-    def __init__(self, test: unittest.TestCase) -> None:
+    def __init__(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         self.backend = RecordingBackend()
         self.engine = make_test_engine(self.backend)
@@ -55,7 +54,7 @@ class DefaultProfileHarness:
         self.attachments = AttachmentRuntime(self.engine.bindings, self.engine.attachments, window_lookup=lambda _id: None)
         self.profile = start_test_profile(self.engine, build_default_config())
         self.attachments.start(self.profile)
-        self.window = build_window(test, self.profile.window("keyboard"), self.engine)
+        self.window = build_window(request, self.profile.window("keyboard"), self.engine)
         self.nodes = nodes_by_id(self.window)
 
     def press(self, node_id: str) -> None:
@@ -83,9 +82,9 @@ class DefaultProfileHarness:
         return [node_id for _position, node_id in sorted(ids)]
 
 
-class LayoutParityTests(unittest.TestCase):
-    def test_grid_matches_the_original_keyboard_exactly(self) -> None:
-        harness = DefaultProfileHarness(self)
+class TestLayoutParity:
+    def test_grid_matches_the_original_keyboard_exactly(self, request: pytest.FixtureRequest) -> None:
+        harness = DefaultProfileHarness(request)
         layout = harness.nodes["keyboard-grid"].layout()
         assert isinstance(layout, QGridLayout)
         measured = []
@@ -95,22 +94,22 @@ class LayoutParityTests(unittest.TestCase):
             row, column, row_span, column_span = layout.getItemPosition(index)
             measured.append((row, column, row_span, column_span, widget.minimumWidth(), widget.minimumHeight(), widget.text()))
 
-        self.assertEqual(sorted(measured), EXPECTED_GRID)
-        self.assertEqual(sum(1 for column in range(layout.columnCount()) if layout.columnStretch(column)), 72)
-        self.assertEqual(sum(1 for row in range(layout.rowCount()) if layout.rowStretch(row)), 6)
+        assert sorted(measured) == EXPECTED_GRID
+        assert sum(1 for column in range(layout.columnCount()) if layout.columnStretch(column)) == 72
+        assert sum(1 for row in range(layout.rowCount()) if layout.rowStretch(row)) == 6
 
-    def test_every_key_glows_the_original_locator_color(self) -> None:
-        harness = DefaultProfileHarness(self)
+    def test_every_key_glows_the_original_locator_color(self, request: pytest.FixtureRequest) -> None:
+        harness = DefaultProfileHarness(request)
         harness.window.show()
         buttons = [harness.nodes[node_id] for node_id in EXPECTED_LOCATOR_COLORS]
 
         wait_until(lambda: all(button.property("locatorColor") for button in buttons))
 
         colors = {str(button.property("componentId")): button.property("locatorColor") for button in buttons}
-        self.assertEqual(colors, EXPECTED_LOCATOR_COLORS)
+        assert colors == EXPECTED_LOCATOR_COLORS
 
-    def test_every_key_sends_the_original_output(self) -> None:
-        harness = DefaultProfileHarness(self)
+    def test_every_key_sends_the_original_output(self, request: pytest.FixtureRequest) -> None:
+        harness = DefaultProfileHarness(request)
 
         for node_id in harness.key_ids():
             if node_id in {"ghost", "dwell"}:
@@ -120,13 +119,14 @@ class LayoutParityTests(unittest.TestCase):
                 harness.tap(node_id)
 
         downs = [entry for entry in harness.backend.sent if entry[0] == "down"]
-        self.assertEqual(sorted(entry[1] for entry in downs), sorted(EXPECTED_OUTPUTS))
-        self.assertTrue(all(entry[2] == () for entry in downs))
-        self.assertEqual({entry[1] for entry in downs if not entry[3]}, {"CapsLock"})
+        assert sorted(entry[1] for entry in downs) == sorted(EXPECTED_OUTPUTS)
+        assert all(entry[2] == () for entry in downs)
+        assert {entry[1] for entry in downs if not entry[3]} == {"CapsLock"}
 
 
-class ConfigParityTests(unittest.TestCase):
-    def setUp(self) -> None:
+class TestConfigParity:
+    @pytest.fixture(autouse=True)
+    def _set_up(self) -> None:
         self.profile = make_test_engine(RecordingBackend()).decoder().decode_config(build_default_config()).active
 
     def _attachment(self, attachment_id: str) -> tuple[str | None, object]:
@@ -137,141 +137,133 @@ class ConfigParityTests(unittest.TestCase):
         window, settings = self._attachment("keyboard-dwell")
         assert isinstance(settings, DwellClickConfig)
 
-        self.assertEqual(window, "keyboard")
-        self.assertEqual(
-            (
-                settings.enabled,
-                settings.delay_ms,
-                settings.dead_zone_px,
-                settings.full_speed_px_s,
-                settings.stop_speed_px_s,
-                settings.maximum_progress_rate,
-                settings.indicator_start_progress,
-                settings.direction_reversal_progress_factor,
-                settings.movement_penalty_px,
-                settings.distance_curve_full_px,
-                settings.velocity_release_ms,
-            ),
-            (False, 200, 10, 20, 240, 1.75, 0.25, 0.5, 15, 200, 100),
-        )
+        assert window == "keyboard"
+        assert (
+            settings.enabled,
+            settings.delay_ms,
+            settings.dead_zone_px,
+            settings.full_speed_px_s,
+            settings.stop_speed_px_s,
+            settings.maximum_progress_rate,
+            settings.indicator_start_progress,
+            settings.direction_reversal_progress_factor,
+            settings.movement_penalty_px,
+            settings.distance_curve_full_px,
+            settings.velocity_release_ms,
+        ) == (False, 200, 10, 20, 240, 1.75, 0.25, 0.5, 15, 200, 100)
 
     def test_pointer_locator_glows_the_keyboard_with_the_original_settings(self) -> None:
         window, settings = self._attachment("keyboard-locator")
         assert isinstance(settings, PointerLocatorConfig)
 
-        self.assertEqual(window, "keyboard")
-        self.assertEqual(
-            (settings.radius_percent, settings.maximum_opacity_percent, settings.radius_standard_deviations),
-            (30, 60, 3),
-        )
+        assert window == "keyboard"
+        assert (settings.radius_percent, settings.maximum_opacity_percent, settings.radius_standard_deviations) == (30, 60, 3)
 
     def test_keyboard_is_translucent_and_prompts_are_opaque(self) -> None:
-        self.assertEqual(self.profile.window("keyboard").values.initial.opacity, KEYBOARD_OPACITY)
-        self.assertEqual({self.profile.window(window_id).values.initial.opacity for window_id in _PROMPTS}, {1.0})
+        assert self.profile.window("keyboard").values.initial.opacity == KEYBOARD_OPACITY
+        assert {self.profile.window(window_id).values.initial.opacity for window_id in _PROMPTS} == {1.0}
 
     def test_permission_prompt_has_one_setup_action(self) -> None:
         node_ids = [node.id for node in self.profile.window("permission-prompt").content.walk()]
 
-        self.assertEqual(node_ids.count("permission-prompt:open_terminal"), 1)
+        assert node_ids.count("permission-prompt:open_terminal") == 1
 
     def test_every_window_handles_its_own_close(self) -> None:
-        self.assertEqual([window.id for window in self.profile.windows if window.values.initial.default_close], [])
+        assert [window.id for window in self.profile.windows if window.values.initial.default_close] == []
 
 
-class BehaviorParityTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.harness = DefaultProfileHarness(self)
+class TestBehaviorParity:
+    @pytest.fixture(autouse=True)
+    def _set_up(self, request: pytest.FixtureRequest) -> None:
+        self.harness = DefaultProfileHarness(request)
 
     def test_modifiers_hold_their_key_until_tapped_again_and_legends_follow(self) -> None:
         harness = self.harness
         harness.tap("key:LFSH")
         harness.emit(input_key("ShiftLeft", None, ("Shift",), True))
 
-        self.assertEqual(harness.backend.sent, [("down", "ShiftLeft", (), True)])
-        self.assertTrue(harness.nodes["key:LFSH"].property("latched"))
-        self.assertEqual(harness.nodes["key:AC01"].text(), "A")  # type: ignore[attr-defined]
-        self.assertEqual(harness.nodes["key:AE01"].text(), "!")  # type: ignore[attr-defined]
+        assert harness.backend.sent == [("down", "ShiftLeft", (), True)]
+        assert harness.nodes["key:LFSH"].property("latched")
+        assert harness.nodes["key:AC01"].text() == "A"  # type: ignore[attr-defined]
+        assert harness.nodes["key:AE01"].text() == "!"  # type: ignore[attr-defined]
 
         harness.tap("key:LFSH")
         harness.emit(input_key("ShiftLeft", None, (), False))
 
-        self.assertEqual(harness.backend.sent[-1], ("up", "ShiftLeft"))
-        self.assertEqual(harness.nodes["key:AC01"].text(), "a")  # type: ignore[attr-defined]
+        assert harness.backend.sent[-1] == ("up", "ShiftLeft")
+        assert harness.nodes["key:AC01"].text() == "a"  # type: ignore[attr-defined]
 
     def test_paired_modifiers_share_a_latch_like_the_original(self) -> None:
         harness = self.harness
         harness.tap("key:LFSH")
-        self.assertTrue(harness.nodes["key:RTSH"].property("latched"))
+        assert harness.nodes["key:RTSH"].property("latched")
         harness.tap("key:RTSH")
         harness.tap("key:LALT")
         harness.tap("key:RALT")
 
-        self.assertEqual(
-            harness.backend.sent,
-            [
-                ("down", "ShiftLeft", (), True),
-                ("up", "ShiftLeft"),
-                ("down", "AltLeft", (), True),
-                ("down", "AltRight", (), True),
-            ],
-        )
+        assert harness.backend.sent == [
+            ("down", "ShiftLeft", (), True),
+            ("up", "ShiftLeft"),
+            ("down", "AltLeft", (), True),
+            ("down", "AltRight", (), True),
+        ]
 
     def test_caps_lights_from_the_system_and_flips_letters_only(self) -> None:
         harness = self.harness
         harness.emit(input_key("CapsLock", None, ("CapsLock",), True))
 
-        self.assertTrue(harness.nodes["key:CAPS"].property("latched"))
-        self.assertEqual(harness.nodes["key:AD01"].text(), "Q")  # type: ignore[attr-defined]
-        self.assertEqual(harness.nodes["key:AE01"].text(), "1")  # type: ignore[attr-defined]
+        assert harness.nodes["key:CAPS"].property("latched")
+        assert harness.nodes["key:AD01"].text() == "Q"  # type: ignore[attr-defined]
+        assert harness.nodes["key:AE01"].text() == "1"  # type: ignore[attr-defined]
 
     def test_ghost_fades_and_restores_the_keyboard(self) -> None:
         harness = self.harness
         press = QEvent(QEvent.Type.MouseButtonPress)
         harness.press("ghost")
 
-        self.assertIs(harness.engine.profile.state.get(("std", "ghosted", "keyboard")), True)
-        self.assertAlmostEqual(harness.window.windowOpacity(), GHOST_OPACITY, delta=0.005)
+        assert harness.engine.profile.state.get(("std", "ghosted", "keyboard")) is True
+        assert harness.window.windowOpacity() == pytest.approx(GHOST_OPACITY, abs=0.005)
         blocker = harness.window._input_blocker
         assert blocker is not None
-        self.assertTrue(blocker.eventFilter(harness.nodes["key:AC01"], press))
-        self.assertFalse(blocker.eventFilter(harness.nodes["ghost"], press))
-        self.assertFalse(harness.nodes["ghost"].property("latched"))
+        assert blocker.eventFilter(harness.nodes["key:AC01"], press)
+        assert not blocker.eventFilter(harness.nodes["ghost"], press)
+        assert not harness.nodes["ghost"].property("latched")
 
         harness.press("ghost")
 
-        self.assertAlmostEqual(harness.window.windowOpacity(), KEYBOARD_OPACITY, delta=0.005)
-        self.assertIsNone(harness.window._input_blocker)
-        self.assertEqual(harness.actions, [])
+        assert harness.window.windowOpacity() == pytest.approx(KEYBOARD_OPACITY, abs=0.005)
+        assert harness.window._input_blocker is None
+        assert harness.actions == []
 
     def test_dwell_key_toggles_the_dwell_attachment(self) -> None:
         harness = self.harness
         enabled = ("settings", "dwell", "enabled")
 
         harness.tap("dwell")
-        self.assertIs(harness.engine.profile.state.get(enabled), True)
-        self.assertTrue(harness.nodes["dwell"].property("latched"))
+        assert harness.engine.profile.state.get(enabled) is True
+        assert harness.nodes["dwell"].property("latched")
         harness.tap("dwell")
 
-        self.assertIs(harness.engine.profile.state.get(enabled), False)
-        self.assertFalse(harness.nodes["dwell"].property("latched"))
+        assert harness.engine.profile.state.get(enabled) is False
+        assert not harness.nodes["dwell"].property("latched")
 
     def test_settings_strip_drives_opacity_and_the_dwell_attachment(self) -> None:
         harness = self.harness
 
-        self.assertTrue(harness.nodes["keyboard:strip:controls"].isHidden())
+        assert harness.nodes["keyboard:strip:controls"].isHidden()
         harness.tap("keyboard:strip:toggle")
-        self.assertFalse(harness.nodes["keyboard:strip:controls"].isHidden())
+        assert not harness.nodes["keyboard:strip:controls"].isHidden()
 
         harness.tap("keyboard:opacity:down")
-        self.assertAlmostEqual(harness.window.windowOpacity(), KEYBOARD_OPACITY - 0.05, delta=0.005)
+        assert harness.window.windowOpacity() == pytest.approx(KEYBOARD_OPACITY - 0.05, abs=0.005)
 
         harness.tap("keyboard:dwell-menu")
-        self.assertFalse(harness.nodes["keyboard:dwell-menu:panel"].isHidden())
+        assert not harness.nodes["keyboard:dwell-menu:panel"].isHidden()
         harness.tap("keyboard:dwell-enabled")
         dwell = harness.attachments.for_window("keyboard").dwell
         assert dwell is not None
-        self.assertTrue(dwell.enabled)
-        self.assertTrue(harness.nodes["dwell"].property("latched"))
+        assert dwell.enabled
+        assert harness.nodes["dwell"].property("latched")
 
     def test_hot_corner_toggles_the_keyboard(self) -> None:
         harness = self.harness
@@ -279,7 +271,7 @@ class BehaviorParityTests(unittest.TestCase):
 
         harness.emit(RuntimeEvent("hot_corner.triggered", {"corner": "top_left"}))
 
-        self.assertEqual(harness.actions, [("window.hide", {"window": "keyboard"})])
+        assert harness.actions == [("window.hide", {"window": "keyboard"})]
 
     def test_closing_the_keyboard_asks_before_quitting(self) -> None:
         harness = self.harness
@@ -288,21 +280,18 @@ class BehaviorParityTests(unittest.TestCase):
         harness.emit(RuntimeEvent("app.quit_requested", {"reason": "signal"}))
         harness.release("quit-prompt:yes")
 
-        self.assertEqual(
-            harness.actions,
-            [
-                ("window.show", {"window": "quit-prompt"}),
-                ("window.hide", {"window": "quit-prompt"}),
-                ("window.show", {"window": "quit-prompt"}),
-                ("app.quit", {"exit_code": 0}),
-            ],
-        )
+        assert harness.actions == [
+            ("window.show", {"window": "quit-prompt"}),
+            ("window.hide", {"window": "quit-prompt"}),
+            ("window.show", {"window": "quit-prompt"}),
+            ("app.quit", {"exit_code": 0}),
+        ]
 
     def test_second_launch_shows_the_keyboard(self) -> None:
         harness = self.harness
         harness.emit(RuntimeEvent("app.activated", {}))
 
-        self.assertEqual(harness.actions, [("window.show", {"window": "keyboard"})])
+        assert harness.actions == [("window.show", {"window": "keyboard"})]
 
     def test_second_launch_brings_a_ghosted_keyboard_back(self) -> None:
         harness = self.harness
@@ -310,9 +299,9 @@ class BehaviorParityTests(unittest.TestCase):
         harness.press("ghost")
         harness.emit(RuntimeEvent("app.activated", {}))
 
-        self.assertIsNone(harness.engine.profile.state.get(("std", "ghosted", "keyboard")))
-        self.assertAlmostEqual(harness.window.windowOpacity(), KEYBOARD_OPACITY, delta=0.005)
-        self.assertEqual(harness.actions, [("window.show", {"window": "keyboard"})])
+        assert harness.engine.profile.state.get(("std", "ghosted", "keyboard")) is None
+        assert harness.window.windowOpacity() == pytest.approx(KEYBOARD_OPACITY, abs=0.005)
+        assert harness.actions == [("window.show", {"window": "keyboard"})]
 
     def test_permission_flow_offers_terminal_setup(self) -> None:
         harness = self.harness
@@ -320,38 +309,35 @@ class BehaviorParityTests(unittest.TestCase):
         harness.release("permission-prompt:open_terminal")
         harness.emit(RuntimeEvent("linux.permission_setup_opened", {"opened": False}))
 
-        self.assertEqual(
-            harness.actions,
-            [
-                ("window.show", {"window": "permission-prompt"}),
-                ("window.hide", {"window": "permission-prompt"}),
-                ("linux.open_permission_setup", {}),
-                ("window.show", {"window": "permission-no-terminal"}),
-            ],
-        )
+        assert harness.actions == [
+            ("window.show", {"window": "permission-prompt"}),
+            ("window.hide", {"window": "permission-prompt"}),
+            ("linux.open_permission_setup", {}),
+            ("window.show", {"window": "permission-no-terminal"}),
+        ]
 
     def test_status_label_shows_only_while_keyboard_output_is_unavailable(self) -> None:
         harness = self.harness
         status = harness.nodes["keyboard-status"]
 
         harness.emit(keyboard_status_changed(False, "axidev_io is not available", True, "run setup"))
-        self.assertEqual(status.text(), "axidev_io is not available")  # type: ignore[attr-defined]
-        self.assertFalse(status.isHidden())
+        assert status.text() == "axidev_io is not available"  # type: ignore[attr-defined]
+        assert not status.isHidden()
 
         harness.emit(keyboard_status_changed(True, "ready", False, ""))
-        self.assertTrue(status.isHidden())
+        assert status.isHidden()
 
 
-class LayoutSwitchTests(unittest.TestCase):
-    def test_both_keyboards_follow_the_layout_setting_to_dvorak(self) -> None:
+class TestLayoutSwitch:
+    def test_both_keyboards_follow_the_layout_setting_to_dvorak(self, request: pytest.FixtureRequest, subtests: pytest.Subtests) -> None:
         for profile_name, node_id in (("default", "key:AD01"), ("wheel", "wheel:slice:9")):
-            with self.subTest(profile_name):
+            with subtests.test(profile_name):
                 qt_app()
                 backend = RecordingBackend()
                 engine = make_test_engine(backend)
                 config = build_default_config()
                 config["active_profile"] = profile_name
-                window = build_window(self, start_test_profile(engine, config).window("keyboard"), engine)
+                window = build_window(request, start_test_profile(engine, config).window("keyboard"), engine)
                 engine.dispatcher.dispatch(state_set("settings.layout", "dvorak"))
                 if profile_name == "wheel":
                     # Slice 9 opens the top letter row; its first key sits on the left, slice 7.
@@ -359,10 +345,10 @@ class LayoutSwitchTests(unittest.TestCase):
                     node_id = "wheel:slice:7"
                 key = nodes_by_id(window)[node_id]
 
-                self.assertEqual(key.text(), "'")  # type: ignore[attr-defined]
+                assert key.text() == "'"  # type: ignore[attr-defined]
                 engine.dispatcher.dispatch(RuntimeEvent(BUTTON_PRESSED, {"node": node_id, "button": "left"}))
                 engine.dispatcher.dispatch(RuntimeEvent(BUTTON_RELEASED, {"node": node_id, "button": "left"}))
-                self.assertEqual(backend.sent, [("down", "'", (), True), ("up", "'")])
+                assert backend.sent == [("down", "'", (), True), ("up", "'")]
 
 
 EXPECTED_GRID = [
@@ -552,7 +538,3 @@ EXPECTED_LOCATOR_COLORS = {
     'key:RGHT': '#00b395',
 }
 """Each button's glow color, measured from the original keyboard's engine-computed pattern."""
-
-
-if __name__ == "__main__":
-    unittest.main()

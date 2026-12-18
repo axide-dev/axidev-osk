@@ -1,17 +1,18 @@
 from __future__ import annotations
 
-import unittest
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
+import pytest
+from PySide6.QtWidgets import QMainWindow, QWidget
 
 from axidev_osk.windows.opacity import WindowOpacityController
+from support import qt_app
 
 
-class WindowOpacityControllerTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+class TestWindowOpacityController:
+    @pytest.fixture(autouse=True)
+    def _app(self) -> None:
+        qt_app()
 
     def test_wayland_applies_every_opacity_value_to_content(self) -> None:
         window = QMainWindow()
@@ -25,12 +26,12 @@ class WindowOpacityControllerTests(unittest.TestCase):
         ):
             controller.set_opacity(0.85)
             effect = content.graphicsEffect()
-            self.assertIsNotNone(effect)
-            self.assertAlmostEqual(effect.opacity(), 0.85, delta=0.005)
+            assert effect is not None
+            assert effect.opacity() == pytest.approx(0.85, abs=0.005)
 
             controller.set_opacity(0.01)
-            self.assertIs(content.graphicsEffect(), effect)
-            self.assertAlmostEqual(effect.opacity(), 0.01, delta=0.005)
+            assert content.graphicsEffect() is effect
+            assert effect.opacity() == pytest.approx(0.01, abs=0.005)
 
     def test_non_wayland_applies_opacity_to_native_window(self) -> None:
         window = QMainWindow()
@@ -43,9 +44,5 @@ class WindowOpacityControllerTests(unittest.TestCase):
         ):
             controller.set_opacity(0.42)
 
-        self.assertAlmostEqual(window.windowOpacity(), 0.42, delta=0.005)
-        self.assertIsNone(window.centralWidget().graphicsEffect())
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert window.windowOpacity() == pytest.approx(0.42, abs=0.005)
+        assert window.centralWidget().graphicsEffect() is None

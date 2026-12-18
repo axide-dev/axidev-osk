@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import unittest
-
+import pytest
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QWidget
 
@@ -30,8 +29,9 @@ def _surface_with_content() -> tuple[RootSurface, QWidget]:
     return surface, content
 
 
-class RootSurfaceComponentTests(unittest.TestCase):
-    def setUp(self) -> None:
+class TestRootSurfaceComponent:
+    @pytest.fixture(autouse=True)
+    def _set_up(self) -> None:
         qt_app()
 
     def test_background_component_is_fitted_below_surface_content(self) -> None:
@@ -41,11 +41,11 @@ class RootSurfaceComponentTests(unittest.TestCase):
 
         surface.install_background_component(background)
 
-        self.assertIs(background.parentWidget(), surface)
-        self.assertEqual(background.geometry(), surface.rect())
-        self.assertIs(surface.childAt(QPoint(20, 20)), content)
+        assert background.parentWidget() is surface
+        assert background.geometry() == surface.rect()
+        assert surface.childAt(QPoint(20, 20)) is content
 
-    def test_background_components_keep_install_order_below_content(self) -> None:
+    def test_background_components_keep_install_order_below_content(self, request: pytest.FixtureRequest) -> None:
         surface, content = _surface_with_content()
         first = QWidget()
         second = QWidget()
@@ -53,25 +53,21 @@ class RootSurfaceComponentTests(unittest.TestCase):
         surface.install_background_component(first)
         surface.install_background_component(second)
         surface.show()
-        self.addCleanup(surface.close)
+        request.addfinalizer(surface.close)
         surface.resize(400, 220)
 
-        self.assertEqual(surface.children(), [first, second, content])
-        self.assertEqual(first.geometry(), surface.rect())
-        self.assertEqual(second.geometry(), surface.rect())
+        assert surface.children() == [first, second, content]
+        assert first.geometry() == surface.rect()
+        assert second.geometry() == surface.rect()
 
     def test_pointer_locator_installs_as_background_component(self) -> None:
         surface, content = _surface_with_content()
 
         locator = install_pointer_locator(surface, _config())
 
-        self.assertIsInstance(locator, PointerLocator)
-        self.assertIs(surface.findChild(PointerLocator, "pointerLocator"), locator)
-        self.assertIs(locator.parentWidget(), surface)
-        self.assertEqual(locator.property("componentId"), _config().id)
-        self.assertTrue(surface.property("pointerLocatorEnabled"))
-        self.assertEqual(surface.children(), [locator, content])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert isinstance(locator, PointerLocator)
+        assert surface.findChild(PointerLocator, "pointerLocator") is locator
+        assert locator.parentWidget() is surface
+        assert locator.property("componentId") == _config().id
+        assert surface.property("pointerLocatorEnabled")
+        assert surface.children() == [locator, content]

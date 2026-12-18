@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import unittest
-from collections.abc import Callable, Mapping
+import logging
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, cast
 from unittest.mock import patch
 
+import pytest
 from PySide6.QtCore import QDeadlineTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -45,6 +47,22 @@ def wait_until(condition: Callable[[], object], timeout_ms: int = 2000) -> None:
         if deadline.hasExpired():
             raise AssertionError(f"condition not met within {timeout_ms} ms")
         QTest.qWait(10)
+
+
+@contextmanager
+def expect_logs(caplog: pytest.LogCaptureFixture, level: str, logger: str | None = None) -> Iterator[list[str]]:
+    """Fail unless the block logs at ``level`` or above, to ``logger`` or below it when given; the yielded list holds the messages once the block ends."""
+
+    messages: list[str] = []
+    start = len(caplog.records)
+    with caplog.at_level(level, logger=logger):
+        yield messages
+    messages += [
+        record.getMessage()
+        for record in caplog.records[start:]
+        if record.levelno >= logging.getLevelName(level) and (logger is None or f"{record.name}.".startswith(f"{logger}."))
+    ]
+    assert messages, f"nothing was logged at {level} or above to {logger or 'any logger'}"
 
 
 def qt_app() -> QApplication:
@@ -137,7 +155,7 @@ class FakeOverlay:
 
 
 def build_window(
-    test: unittest.TestCase,
+    request: pytest.FixtureRequest,
     config: WindowConfig,
     engine: Engine,
     *,
@@ -148,7 +166,7 @@ def build_window(
 
     with patch("axidev_osk.windows.builder.configure_always_on_top_window", return_value=overlay or FakeOverlay()):
         window = build_profile_window(config, engine, attachments=attachments)
-    test.addCleanup(window.deleteLater)
+    request.addfinalizer(window.deleteLater)
     return window
 
 

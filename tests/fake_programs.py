@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+
+import pytest
+
+runs_fake_programs = pytest.mark.skipif(sys.platform == "win32", reason="the fake programs are shell scripts, and Linux setup runs only on Linux")
+"""Marks a test that runs ``FakePrograms``."""
 
 
 class FakePrograms:

@@ -14,6 +14,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+test = [
+    "pytest>=9,<10",
+]
 windows-dev = [
     "PyInstaller>=6.22,<7",
 ]
@@ -29,6 +32,10 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "axidev_osk.assets" = ["*.ico", "*.svg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
 
 [tool.pyright]
 include = ["src/axidev_osk"]

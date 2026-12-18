@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import sys
 import threading
-import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from PySide6.QtCore import QCoreApplication, QDeadlineTimer
 
 from axidev_osk.config.profile import ConfigDecoder
@@ -29,7 +29,7 @@ from axidev_osk.services.keyboard.io import KeyObservation
 from axidev_osk.services.keyboard.names import KeyNames
 from axidev_osk.services.keyboard.service import KeyboardService
 from axidev_osk.services.process import ProcessService
-from support import RecordingBackend
+from support import RecordingBackend, expect_logs
 
 
 class Harness:
@@ -87,7 +87,7 @@ class _ProbeKind:
         return None
 
 
-class ObservationTests(unittest.TestCase):
+class TestObservation:
     def test_key_observation_updates_state_before_profile_callbacks(self) -> None:
         seen: list[tuple[object, object, DataMap]] = []
 
@@ -98,11 +98,8 @@ class ObservationTests(unittest.TestCase):
 
         harness.dispatcher.dispatch(input_key("A", "A", ("Shift", "CapsLock"), True))
 
-        self.assertEqual(
-            seen,
-            [(True, True, {"key": "A", "text": "A", "modifiers": ["Shift", "CapsLock"], "pressed": True})],
-        )
-        self.assertIs(harness.engine.profile.state.get(("input", "locks", "numlock")), False)
+        assert seen == [(True, True, {"key": "A", "text": "A", "modifiers": ["Shift", "CapsLock"], "pressed": True})]
+        assert harness.engine.profile.state.get(("input", "locks", "numlock")) is False
 
     def test_listener_thread_observations_wait_for_the_owner_thread(self) -> None:
         harness = Harness()
@@ -111,9 +108,9 @@ class ObservationTests(unittest.TestCase):
         thread.start()
         thread.join()
 
-        self.assertIsNone(harness.engine.profile.state.get(("input", "keys", "B")))
+        assert harness.engine.profile.state.get(("input", "keys", "B")) is None
         harness.dispatcher.process_pending()
-        self.assertIs(harness.engine.profile.state.get(("input", "keys", "B")), True)
+        assert harness.engine.profile.state.get(("input", "keys", "B")) is True
 
     def test_status_is_observed_and_permission_setup_is_requested(self) -> None:
         harness = Harness()
@@ -124,16 +121,13 @@ class ObservationTests(unittest.TestCase):
 
         harness.keyboard.publish_status()
 
-        self.assertEqual(
-            harness.engine.profile.state.get(("keyboard",)),
-            {
-                "ready": False,
-                "status": "ready",
-                "needs_permission_setup": True,
-                "permission_setup_text": "run setup",
-            },
-        )
-        self.assertEqual(len(requests), 1)
+        assert harness.engine.profile.state.get(("keyboard",)) == {
+            "ready": False,
+            "status": "ready",
+            "needs_permission_setup": True,
+            "permission_setup_text": "run setup",
+        }
+        assert len(requests) == 1
 
     def test_window_state_is_observed(self) -> None:
         harness = Harness()
@@ -152,16 +146,13 @@ class ObservationTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            harness.engine.profile.state.get(("windows", "pad")),
-            {
-                "visible": True,
-                "minimized": False,
-                "position": {"x": 10, "y": 20},
-                "size": {"width": 300, "height": 120},
-                "content_size": {"width": 200, "height": 80},
-            },
-        )
+        assert harness.engine.profile.state.get(("windows", "pad")) == {
+            "visible": True,
+            "minimized": False,
+            "position": {"x": 10, "y": 20},
+            "size": {"width": 300, "height": 120},
+            "content_size": {"width": 200, "height": 80},
+        }
 
 
     def test_connected_screens_are_observed(self) -> None:
@@ -178,10 +169,10 @@ class ObservationTests(unittest.TestCase):
 
         harness.dispatcher.dispatch(display_configuration_changed([screen]))
 
-        self.assertEqual(harness.engine.profile.state.get(("screens",)), [screen])
+        assert harness.engine.profile.state.get(("screens",)) == [screen]
 
 
-class KeyboardEffectTests(unittest.TestCase):
+class TestKeyboardEffect:
     def test_a_failing_key_action_is_reported_to_the_profile(self) -> None:
         harness = Harness()
         failures = harness.events(ACTION_FAILED)
@@ -189,10 +180,9 @@ class KeyboardEffectTests(unittest.TestCase):
 
         harness.act("keyboard.down", key="A")
 
-        self.assertEqual(
-            [(failure.action, failure.message) for failure in failures],  # type: ignore[attr-defined]
-            [("keyboard.down", "Keyboard output is not ready: permission denied")],
-        )
+        assert [(failure.action, failure.message) for failure in failures] == [  # type: ignore[attr-defined]
+            ("keyboard.down", "Keyboard output is not ready: permission denied"),
+        ]
 
     def test_a_key_name_that_is_not_the_official_spelling_fails_naming_the_official_one(self) -> None:
         harness = Harness()
@@ -201,17 +191,14 @@ class KeyboardEffectTests(unittest.TestCase):
         harness.act("keyboard.tap", key="esc")
         harness.act("keyboard.down", key="A", mods=["control"])
 
-        self.assertEqual(
-            [(failure.action, failure.message) for failure in failures],  # type: ignore[attr-defined]
-            [
-                ("keyboard.tap", "Key name 'esc' is not the official spelling; use 'Escape'"),
-                ("keyboard.down", "Modifier name 'control' is not the official spelling; use 'Ctrl'"),
-            ],
-        )
-        self.assertEqual(harness.backend.sent, [])
+        assert [(failure.action, failure.message) for failure in failures] == [  # type: ignore[attr-defined]
+            ("keyboard.tap", "Key name 'esc' is not the official spelling; use 'Escape'"),
+            ("keyboard.down", "Modifier name 'control' is not the official spelling; use 'Ctrl'"),
+        ]
+        assert harness.backend.sent == []
 
     def test_event_constructors_reject_bad_arguments_where_they_are_called(self) -> None:
-        with self.assertRaisesRegex(ValueError, "must not be empty"):
+        with pytest.raises(ValueError, match="must not be empty"):
             window_close_requested("")
 
     def test_down_up_tap_and_text_reach_the_backend(self) -> None:
@@ -224,16 +211,13 @@ class KeyboardEffectTests(unittest.TestCase):
         harness.act("keyboard.tap", key="B")
         harness.act("keyboard.type_text", text="moo")
 
-        self.assertEqual(
-            harness.backend.sent,
-            [
-                ("down", "A", ("Shift",), True),
-                ("up", "A"),
-                ("tap", "F5", ("Ctrl",)),
-                ("tap", "B", ()),
-                ("type", "moo"),
-            ],
-        )
+        assert harness.backend.sent == [
+            ("down", "A", ("Shift",), True),
+            ("up", "A"),
+            ("tap", "F5", ("Ctrl",)),
+            ("tap", "B", ()),
+            ("type", "moo"),
+        ]
 
     def test_reset_releases_held_keys_and_reports_reset(self) -> None:
         harness = Harness()
@@ -243,10 +227,10 @@ class KeyboardEffectTests(unittest.TestCase):
         harness.keyboard.reset_state()
         harness.keyboard.reset_state()
 
-        self.assertEqual(harness.backend.sent[-1], ("up", "ShiftLeft"))
-        self.assertEqual(len(resets), 2)
+        assert harness.backend.sent[-1] == ("up", "ShiftLeft")
+        assert len(resets) == 2
 
-    def test_profile_log_and_spawn_actions_reach_the_log_and_the_process_lane(self) -> None:
+    def test_profile_log_and_spawn_actions_reach_the_log_and_the_process_lane(self, caplog: pytest.LogCaptureFixture) -> None:
         def on_window_close(ctx: CallbackContext, event: DataMap) -> list[axidev_osk.Map]:
             del ctx, event
             return [
@@ -259,21 +243,18 @@ class KeyboardEffectTests(unittest.TestCase):
 
         harness = Harness({"on": {"window.close_requested": on_window_close}})
 
-        with self.assertLogs("axidev_osk.profile", level="INFO") as logs:
+        with expect_logs(caplog, "INFO", "axidev_osk.profile") as logs:
             harness.dispatcher.dispatch(window_close_requested("pad"))
 
-        self.assertEqual([record.getMessage() for record in logs.records], ["hello", "careful", "broken"])
-        self.assertEqual(
-            harness.spawned,
-            [(("cowsay", "moo"), "cow", False), (("notify-send", "hi"), "note", True)],
-        )
+        assert logs == ["hello", "careful", "broken"]
+        assert harness.spawned == [(("cowsay", "moo"), "cow", False), (("notify-send", "hi"), "note", True)]
 
     def test_a_program_that_ran_reports_no_error_key(self) -> None:
-        self.assertNotIn("error", process_exited("probe", 0).arguments)
-        self.assertEqual(process_exited("probe", -1, "missing").arguments["error"], "missing")
+        assert "error" not in process_exited("probe", 0).arguments
+        assert process_exited("probe", -1, "missing").arguments["error"] == "missing"
 
 
-class ProcessServiceTests(unittest.TestCase):
+class TestProcessService:
     def _run(self, argv: tuple[str, ...]) -> list[ProcessExitedArguments]:
         app = QCoreApplication.instance() or QCoreApplication([])
         dispatcher = Dispatcher()
@@ -296,15 +277,11 @@ class ProcessServiceTests(unittest.TestCase):
     def test_attached_program_reports_its_exit_code(self) -> None:
         exits = self._run((sys.executable, "-c", "raise SystemExit(3)"))
 
-        self.assertEqual([(event.tag, event.code, event.error) for event in exits], [("probe", 3, None)])
+        assert [(event.tag, event.code, event.error) for event in exits] == [("probe", 3, None)]
 
     def test_missing_program_reports_a_start_failure(self) -> None:
         exits = self._run(("axidev-osk-no-such-program",))
 
-        self.assertEqual(len(exits), 1)
-        self.assertEqual((exits[0].tag, exits[0].code), ("probe", -1))
-        self.assertIsNotNone(exits[0].error)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert len(exits) == 1
+        assert (exits[0].tag, exits[0].code) == ("probe", -1)
+        assert exits[0].error is not None

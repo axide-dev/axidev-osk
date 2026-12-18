@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import unittest
 from os import environ
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+import pytest
+
 from axidev_osk.runtime.diagnostics import KEYBOARD_DEBUG_ENV
 from axidev_osk.services.keyboard.io import AxidevIoKeyboardBackend, KeyObservation, KeyPressHandle
 from axidev_osk.services.keyboard.names import KeyNameError
+from support import expect_logs
 
 
 class FakeKeys:
@@ -28,19 +30,16 @@ class FakeNativeListener:
         return self.stop
 
 
-class KeyboardIoRepeatTests(unittest.TestCase):
+class TestKeyboardIoRepeat:
     def test_press_sends_the_repeat_flag(self) -> None:
         backend, sender = self._ready_backend()
 
         repeating = backend.press("A", (), True)
         single = backend.press("A", (), False)
 
-        self.assertEqual(
-            sender.key_down.call_args_list,
-            [call("A", mods=[], repeat=True), call("A", mods=[], repeat=False)],
-        )
-        self.assertEqual(repeating, KeyPressHandle("A", (), True))
-        self.assertEqual(single, KeyPressHandle("A", (), False))
+        assert sender.key_down.call_args_list == [call("A", mods=[], repeat=True), call("A", mods=[], repeat=False)]
+        assert repeating == KeyPressHandle("A", (), True)
+        assert single == KeyPressHandle("A", (), False)
 
     def test_press_and_key_up_send_the_same_modifier_list(self) -> None:
         backend, sender = self._ready_backend()
@@ -60,15 +59,15 @@ class KeyboardIoRepeatTests(unittest.TestCase):
             lambda: backend.tap("A", ()),
             lambda: backend.type_text("moo"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "not ready"):
+            with pytest.raises(RuntimeError, match="not ready"):
                 effect()
-        self.assertEqual(sender.method_calls, [])
+        assert sender.method_calls == []
 
     def test_backend_errors_reach_the_caller(self) -> None:
         backend, sender = self._ready_backend()
         sender.key_down.side_effect = TypeError("Unknown modifier: AltGr")
 
-        with self.assertRaisesRegex(TypeError, "AltGr"):
+        with pytest.raises(TypeError, match="AltGr"):
             backend.press("A", ("AltGr",), True)
 
     def test_tap_and_type_text_use_the_sender(self) -> None:
@@ -78,10 +77,7 @@ class KeyboardIoRepeatTests(unittest.TestCase):
         backend.tap("A", ("Ctrl", "Alt"))
         backend.type_text("moo")
 
-        self.assertEqual(
-            sender.tap.call_args_list,
-            [call("A", mods=[]), call("A", mods=["Ctrl", "Alt"])],
-        )
+        assert sender.tap.call_args_list == [call("A", mods=[]), call("A", mods=["Ctrl", "Alt"])]
         sender.type_text.assert_called_once_with("moo")
 
     def test_names_must_be_the_official_spelling_once_output_is_ready(self) -> None:
@@ -91,9 +87,9 @@ class KeyboardIoRepeatTests(unittest.TestCase):
         backend._keyboard = SimpleNamespace(sender=_sender, keys=keyboard.keys)
 
         backend.check_names("Escape", ("Ctrl", "Shift"))
-        with self.assertRaisesRegex(KeyNameError, "use 'Escape'"):
+        with pytest.raises(KeyNameError, match="use 'Escape'"):
             backend.check_names("esc", ())
-        with self.assertRaisesRegex(KeyNameError, "use 'Ctrl'"):
+        with pytest.raises(KeyNameError, match="use 'Ctrl'"):
             backend.check_names("A", ("control",))
         # Before output is ready nothing is checked, since sending fails anyway.
         AxidevIoKeyboardBackend().check_names("esc", ())
@@ -109,24 +105,21 @@ class KeyboardIoRepeatTests(unittest.TestCase):
         unsubscribe()
         fake_listener.callback(SimpleNamespace(key_name="B", pressed=True))
 
-        self.assertEqual(
-            observations,
-            [
-                KeyObservation("A", "a", ("Shift", "CapsLock"), True),
-                KeyObservation("CapsLock", None, (), False),
-            ],
-        )
+        assert observations == [
+            KeyObservation("A", "a", ("Shift", "CapsLock"), True),
+            KeyObservation("CapsLock", None, (), False),
+        ]
 
-    def test_failing_observation_listener_does_not_block_the_next_one(self) -> None:
+    def test_failing_observation_listener_does_not_block_the_next_one(self, caplog: pytest.LogCaptureFixture) -> None:
         backend, fake_listener = self._initialized_backend()
         observations: list[KeyObservation] = []
         backend.add_observation_listener(Mock(side_effect=RuntimeError("boom")))
         backend.add_observation_listener(observations.append)
 
-        with self.assertLogs("axidev_osk.services.keyboard.io", level="ERROR"):
+        with expect_logs(caplog, "ERROR", "axidev_osk.services.keyboard.io"):
             fake_listener.callback(SimpleNamespace(key_name="A", pressed=True))
 
-        self.assertEqual(observations, [KeyObservation("A", None, (), True)])
+        assert observations == [KeyObservation("A", None, (), True)]
 
     def test_shutdown_stops_the_listener(self) -> None:
         backend, fake_listener = self._initialized_backend()
@@ -134,20 +127,20 @@ class KeyboardIoRepeatTests(unittest.TestCase):
         backend.shutdown()
 
         fake_listener.stop.assert_called_once_with()
-        self.assertFalse(backend.ready)
+        assert not backend.ready
 
-    def test_modifier_trace_records_transitions_without_typed_keys(self) -> None:
+    def test_modifier_trace_records_transitions_without_typed_keys(self, caplog: pytest.LogCaptureFixture) -> None:
         backend, _sender = self._ready_backend()
 
         with patch.dict(environ, {KEYBOARD_DEBUG_ENV: "1"}, clear=False):
-            with self.assertLogs("axidev_osk.services.keyboard.io", level="INFO") as logs:
+            with expect_logs(caplog, "INFO", "axidev_osk.services.keyboard.io") as logs:
                 backend.key_up(backend.press("ShiftLeft", (), False))
                 backend.key_up(backend.press("A", (), True))
 
-        trace = "\n".join(logs.output)
-        self.assertIn("keyboard modifier down: ShiftLeft", trace)
-        self.assertIn("keyboard modifier up: ShiftLeft", trace)
-        self.assertNotIn(": A ", trace)
+        trace = "\n".join(logs)
+        assert "keyboard modifier down: ShiftLeft" in trace
+        assert "keyboard modifier up: ShiftLeft" in trace
+        assert ": A " not in trace
 
     def _ready_backend(self) -> tuple[AxidevIoKeyboardBackend, Mock]:
         backend = AxidevIoKeyboardBackend()
@@ -170,10 +163,6 @@ class KeyboardIoRepeatTests(unittest.TestCase):
         fake_module = ModuleType("axidev_io")
         fake_module.keyboard = fake_keyboard  # type: ignore[attr-defined]
         with patch.dict("sys.modules", {"axidev_io": fake_module}):
-            self.assertTrue(backend.initialize())
-        self.assertIsNotNone(fake_listener.callback)
+            assert backend.initialize()
+        assert fake_listener.callback is not None
         return backend, fake_listener
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,22 +1,23 @@
 from __future__ import annotations
 
 import signal
-import unittest
 from unittest.mock import Mock, patch
+
+import pytest
 
 from axidev_osk.application.quit_controller import ApplicationQuitController
 from axidev_osk.runtime.app_messages import QuitReason
-from support import qt_app
+from support import expect_logs, qt_app
 
 
-class ApplicationQuitControllerTests(unittest.TestCase):
+class TestApplicationQuitController:
     def test_stdin_eof_handler_allows_windowed_executable_without_stdin(self) -> None:
         controller = ApplicationQuitController(qt_app(), send_quit=Mock())
 
         with patch("axidev_osk.application.quit_controller.sys.stdin", None):
             controller._install_stdin_eof_handler()
 
-        self.assertIsNone(controller._stdin_notifier)
+        assert controller._stdin_notifier is None
 
     def test_request_without_confirmation_sends_the_quit_instead_of_shutting_down(self) -> None:
         app = qt_app()
@@ -32,14 +33,14 @@ class ApplicationQuitControllerTests(unittest.TestCase):
         callback.assert_not_called()
         exit_app.assert_not_called()
 
-    def test_a_failing_shutdown_step_is_logged_and_the_app_still_exits(self) -> None:
+    def test_a_failing_shutdown_step_is_logged_and_the_app_still_exits(self, caplog: pytest.LogCaptureFixture) -> None:
         app = qt_app()
         after = Mock()
         controller = ApplicationQuitController(app, send_quit=Mock())
         controller.register_quit_callback(Mock(side_effect=RuntimeError("stop failed")))
         controller.register_quit_callback(after)
 
-        with patch.object(app, "exit") as exit_app, self.assertLogs("axidev_osk.application.quit_controller", "ERROR"):
+        with patch.object(app, "exit") as exit_app, expect_logs(caplog, "ERROR", "axidev_osk.application.quit_controller"):
             controller.shutdown(2)
 
         after.assert_called_once_with()
@@ -91,7 +92,3 @@ class ApplicationQuitControllerTests(unittest.TestCase):
 
         ask.assert_called_once_with("signal")
         exit_app.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()
