@@ -1,5 +1,5 @@
 Name:           axidev-osk
-Version:        0.20.0
+Version:        0.21.0
 Release:        1%{?dist}
 Summary:        On-screen keyboard overlay for Windows and Linux
 
@@ -76,6 +76,9 @@ fi
 %{_udevrulesdir}/70-axidev-io-uinput.rules
 
 %changelog
+* Fri Dec 18 2026 Axidev <contact@axide.dev> - 0.21.0-1
+- Release Axidev OSK 0.21.0.
+
 * Fri Dec 18 2026 Axidev <contact@axide.dev> - 0.20.0-1
 - Release Axidev OSK 0.20.0.
 
