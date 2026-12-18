@@ -8,7 +8,10 @@ read here because only the engine can ask each platform for it.
 
 from __future__ import annotations
 
+import gc
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
@@ -56,6 +59,23 @@ def _current_style(app: QApplication) -> str:
     return next((style for style in installed_styles() if style.lower() == name.lower()), name)
 
 
+@contextmanager
+def widgets_kept() -> Iterator[None]:
+    """Keep every widget alive while Qt goes through all of them to change the app's look.
+
+    Qt crashes when a widget it listed is gone before its turn, which Python's
+    garbage collector would cause if it ran in between.
+    """
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
 class AppTheme(QObject):
     """Own the application's look: the running profile's theme on top of the system's own look."""
 
@@ -63,7 +83,7 @@ class AppTheme(QObject):
     """The system's look changed, and the theme was applied again on top of it."""
 
     def __init__(self, app: QApplication) -> None:
-        super().__init__(app)
+        super().__init__()
         self._app = app
         self._theme: ThemeConfig | None = None
         self.system = SystemLook(_current_style(app), QPalette(app.palette()), QFont(app.font()))
@@ -75,6 +95,7 @@ class AppTheme(QObject):
         self._timer.timeout.connect(self._read_system)
         self._watcher = _ThemeWatcher(self._timer)
 
+    @widgets_kept()
     def apply(self, theme: ThemeConfig) -> None:
         """Apply ``theme``; a style, color role, or font it does not name is the system's."""
 
@@ -97,6 +118,7 @@ class AppTheme(QObject):
         self._app.setFont(_font(theme) or self.system.font)
         self._app.setStyleSheet(theme.qss or _EMPTY_QSS)
 
+    @widgets_kept()
     def _read_system(self) -> None:
         """Read the system's look again: an empty palette makes Qt go back to the system's colors."""
 

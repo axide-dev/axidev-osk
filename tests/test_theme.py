@@ -1,4 +1,6 @@
+import gc
 import re
+import weakref
 from collections.abc import Iterator
 
 import pytest
@@ -14,7 +16,7 @@ from axidev_osk.python_defaults.default_profile import build_default_config
 from axidev_osk.python_defaults.theme import DEFAULT_QSS
 from axidev_osk.runtime.engine_messages import input_key, system_theme_changed
 from axidev_osk.runtime.profile_runtime import state_set
-from axidev_osk.styles.theme import AppTheme, installed_styles
+from axidev_osk.styles.theme import AppTheme, installed_styles, widgets_kept
 from support import (
     FakeOverlay,
     RecordingBackend,
@@ -34,21 +36,24 @@ def app() -> Iterator[QApplication]:
 
     app = qt_app()
     look = (app.styleSheet(), app.palette(), app.font())
-    app.setStyleSheet("")
-    app.setPalette(QPalette())
+    with widgets_kept():
+        app.setStyleSheet("")
+        app.setPalette(QPalette())
     style = app.style().name()
     yield app
-    app.setStyleSheet("")
-    app.setStyle(style)
-    app.setStyleSheet(look[0])
-    app.setPalette(look[1])
-    app.setFont(look[2])
+    with widgets_kept():
+        app.setStyleSheet("")
+        app.setStyle(style)
+        app.setStyleSheet(look[0])
+        app.setPalette(look[1])
+        app.setFont(look[2])
 
 
 def style_name(app: QApplication) -> str:
     """The style in use, whose name a stylesheet hides."""
 
-    app.setStyleSheet("")
+    with widgets_kept():
+        app.setStyleSheet("")
     return app.style().name().lower()
 
 
@@ -95,6 +100,39 @@ class TestTheme:
             theme.apply(_decode({"qss": "QPushButton { font-size: 16px; }", "font": font}).theme.initial)  # type: ignore[attr-defined]
             button.ensurePolished()
             assert (button.font().families(), button.font().pixelSize()) == ([family], 16)
+
+    def test_no_widget_goes_away_while_a_theme_is_applied(self, request: pytest.FixtureRequest, app: QApplication) -> None:
+        """Qt crashes when it reaches a widget that Python's garbage collector deleted after Qt listed it."""
+
+        class Garbage(QWidget):
+            def __init__(self) -> None:
+                super().__init__()
+                self.itself = self
+
+        class Watcher(QWidget):
+            alive: list[bool] = []
+
+            def changeEvent(self, event: QEvent) -> None:
+                # Enough new objects to make the collector run, as any Python code Qt calls may.
+                made = [[index] for index in range(200)]
+                if garbage is not None and made:
+                    self.alive.append(garbage() is not None)
+                super().changeEvent(event)
+
+        garbage: weakref.ref[QWidget] | None = None
+        watcher = Watcher()
+        request.addfinalizer(watcher.deleteLater)
+        theme = AppTheme(app)
+        values = _decode({"qss": "QWidget { font-size: 17px; }"}).theme.initial  # type: ignore[attr-defined]
+        gc.collect()
+        garbage = weakref.ref(Garbage())
+        threshold = gc.get_threshold()
+        request.addfinalizer(lambda: gc.set_threshold(*threshold))
+        gc.set_threshold(100)
+
+        theme.apply(values)
+
+        assert Watcher.alive and all(Watcher.alive)
 
     def test_a_style_that_is_not_installed_gives_the_system_one(self, app: QApplication, caplog: pytest.LogCaptureFixture) -> None:
         system = style_name(app)

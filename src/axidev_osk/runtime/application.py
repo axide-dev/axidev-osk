@@ -97,7 +97,7 @@ class ApplicationRuntime:
 
         self._app = app
         self._theme = AppTheme(app)
-        self._theme.changed.connect(lambda: self._dispatcher.post(self._system_theme()))
+        self._theme.changed.connect(self._report_system_theme)
         self._show_startup_windows = show_startup_windows
         self._panel_prepared = False
         self._dispatcher = Dispatcher()
@@ -193,6 +193,9 @@ class ApplicationRuntime:
         if self._keyboard in self._services.autostart_services():
             QTimer.singleShot(0, self._keyboard.publish_status)
         return self._app.exec()
+
+    def _report_system_theme(self) -> None:
+        self._dispatcher.post(self._system_theme())
 
     def _system_theme(self) -> RuntimeEvent:
         system = self._theme.system
