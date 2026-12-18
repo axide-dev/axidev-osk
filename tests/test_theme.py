@@ -1,16 +1,55 @@
 import re
+from collections.abc import Iterator
 
 import pytest
-from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.config.reader import ConfigError
+from axidev_osk.messages import RuntimeEvent
 from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.python_defaults.default_profile import build_default_config
-from axidev_osk.python_defaults.theme import DEFAULT_FONT, DEFAULT_QSS
-from axidev_osk.styles.theme import apply_theme
-from support import FakeOverlay, RecordingBackend, build_window, make_test_engine, qt_app, start_test_profile
+from axidev_osk.python_defaults.theme import DEFAULT_QSS
+from axidev_osk.runtime.engine_messages import input_key, system_theme_changed
+from axidev_osk.runtime.profile_runtime import state_set
+from axidev_osk.styles.theme import AppTheme, installed_styles
+from support import (
+    FakeOverlay,
+    RecordingBackend,
+    build_window,
+    expect_logs,
+    find_node,
+    make_test_engine,
+    qt_app,
+    start_test_profile,
+    wait_until,
+)
+
+
+@pytest.fixture
+def app() -> Iterator[QApplication]:
+    """The Qt application with the system's look, whose own look is put back afterwards."""
+
+    app = qt_app()
+    look = (app.styleSheet(), app.palette(), app.font())
+    app.setStyleSheet("")
+    app.setPalette(QPalette())
+    style = app.style().name()
+    yield app
+    app.setStyleSheet("")
+    app.setStyle(style)
+    app.setStyleSheet(look[0])
+    app.setPalette(look[1])
+    app.setFont(look[2])
+
+
+def style_name(app: QApplication) -> str:
+    """The style in use, whose name a stylesheet hides."""
+
+    app.setStyleSheet("")
+    return app.style().name().lower()
 
 
 def _decode(theme: axidev_osk.Map) -> object:
@@ -22,33 +61,63 @@ def _decode(theme: axidev_osk.Map) -> object:
 
 
 class TestTheme:
-    def test_default_profile_theme_sets_palette_font_and_stylesheet(self, request: pytest.FixtureRequest) -> None:
-        app = qt_app()
-        previous = (app.styleSheet(), app.palette(), app.font())
-        request.addfinalizer(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
+    def test_default_profile_theme_sets_palette_and_stylesheet_and_keeps_the_system_font(self, app: QApplication) -> None:
         profile = make_test_engine(RecordingBackend()).decoder().decode_config(build_default_config()).active
 
-        apply_theme(app, profile.theme.initial, base_palette=previous[1], base_font=previous[2])
+        theme = AppTheme(app)
+        theme.apply(profile.theme.initial)
 
         assert app.styleSheet() == DEFAULT_QSS
         assert app.palette().color(QPalette.ColorRole.Window) == QColor("#0B0B10")
         assert app.palette().color(QPalette.ColorRole.Highlight) == QColor("#E61E8C")
-        assert app.font().families() == DEFAULT_FONT["families"]
-        assert (app.font().pixelSize(), app.font().weight()) == (14, QFont.Weight.Medium)
+        assert app.font().families() == theme.system.font.families()
 
-    def test_a_theme_without_a_color_or_font_goes_back_to_the_base_ones(self, request: pytest.FixtureRequest) -> None:
-        app = qt_app()
-        previous = (app.styleSheet(), app.palette(), app.font())
-        request.addfinalizer(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
-        base = {"base_palette": QPalette(previous[1]), "base_font": QFont(previous[2])}
-        themed = _decode({"palette": {"window": "#FF0000"}, "font": {"families": ["Inter"], "pixel_size": 31}})
+    def test_a_theme_without_a_color_or_font_goes_back_to_the_base_ones(self, app: QApplication) -> None:
+        theme = AppTheme(app)
+        system = (app.palette().color(QPalette.ColorRole.Window), app.font().pixelSize(), style_name(app))
+        other = next(style for style in installed_styles() if style.lower() != system[2].lower())
+        themed = _decode({"style": other, "palette": {"window": "#FF0000"}, "font": {"families": ["Inter"], "pixel_size": 31}})
         plain = _decode({})
 
-        apply_theme(app, themed.theme.initial, **base)  # type: ignore[attr-defined]
-        apply_theme(app, plain.theme.initial, **base)  # type: ignore[attr-defined]
+        theme.apply(themed.theme.initial)  # type: ignore[attr-defined]
+        assert (app.font().pixelSize(), style_name(app)) == (31, other.lower())
+        theme.apply(plain.theme.initial)  # type: ignore[attr-defined]
 
-        assert app.palette().color(QPalette.ColorRole.Window) == previous[1].color(QPalette.ColorRole.Window)
-        assert app.font().pixelSize() == previous[2].pixelSize()
+        assert (app.palette().color(QPalette.ColorRole.Window), app.font().pixelSize(), style_name(app)) == system
+
+    def test_a_styled_button_takes_the_font_of_each_theme(self, request: pytest.FixtureRequest, app: QApplication) -> None:
+        theme = AppTheme(app)
+        button = QPushButton("a")
+        request.addfinalizer(button.deleteLater)
+
+        for family in ("First", "Second"):
+            font = {"families": [family], "pixel_size": 14, "weight": "medium"}
+            theme.apply(_decode({"qss": "QPushButton { font-size: 16px; }", "font": font}).theme.initial)  # type: ignore[attr-defined]
+            button.ensurePolished()
+            assert (button.font().families(), button.font().pixelSize()) == ([family], 16)
+
+    def test_a_style_that_is_not_installed_gives_the_system_one(self, app: QApplication, caplog: pytest.LogCaptureFixture) -> None:
+        system = style_name(app)
+
+        with expect_logs(caplog, "WARNING") as logs:
+            AppTheme(app).apply(_decode({"style": "gone"}).theme.initial)  # type: ignore[attr-defined]
+
+        assert style_name(app) == system
+        assert len(logs) == 1 and logs[0].startswith("Qt style 'gone' is not installed")
+
+    def test_a_change_of_the_system_theme_is_reported_and_the_theme_stays(self, app: QApplication) -> None:
+        theme = AppTheme(app)
+        colors = theme.system.colors()
+        theme.apply(_decode({"palette": {"window": "#FF0000"}}).theme.initial)  # type: ignore[attr-defined]
+        reports: list[dict[str, str]] = []
+        theme.changed.connect(lambda: reports.append(theme.system.colors()))
+
+        # Qt sends this to every window when the desktop changes; the themes other tests left behind must not answer.
+        app.sendEvent(theme._watcher, QEvent(QEvent.Type.ThemeChange))
+        wait_until(lambda: reports)
+
+        assert reports == [colors]
+        assert app.palette().color(QPalette.ColorRole.Window) == QColor("#FF0000")
 
     def test_a_palette_role_bound_to_none_is_absent_like_a_written_none(self) -> None:
         profile = _decode(
@@ -89,3 +158,81 @@ class TestTheme:
 
         assert set(re.findall(r"#([A-Za-z_][\w-]*)", selectors)) - object_names == set()
         assert set(re.findall(r"\[([A-Za-z_]\w*)", selectors)) - properties == set()
+
+
+class KeyboardLook:
+    """The bundled keyboard, following the look chosen in its settings as the app does."""
+
+    def __init__(self, request: pytest.FixtureRequest, app: QApplication, profile: str = "default") -> None:
+        self.engine = make_test_engine(RecordingBackend())
+        self.theme = AppTheme(app)
+        system = self.theme.system
+        self.send = self.engine.dispatcher.dispatch
+        self.send(system_theme_changed(system.style, installed_styles(), system.colors()))
+        config = start_test_profile(self.engine, {**build_default_config(), "active_profile": profile})
+        unbind = self.engine.bindings.bind(
+            config.theme.decode, "theme", lambda values, _previous: self.theme.apply(values), fallback=config.theme.initial
+        )
+        request.addfinalizer(unbind)
+        self.window = build_window(request, config.window("keyboard"), self.engine, overlay=FakeOverlay(uses_custom_chrome=True))
+
+    def choose(self, look: str) -> None:
+        self.send(state_set("settings.theme", look))
+
+    def color(self, node: str) -> QColor:
+        """What a key's face looks like, beside its legend."""
+
+        key = find_node(self.window, node)
+        return key.grab().toImage().pixelColor(key.width() // 2, 5)
+
+
+class TestLooks:
+    def test_keys_keep_their_size_and_show_their_state_in_every_look(
+        self, request: pytest.FixtureRequest, app: QApplication, subtests: pytest.Subtests
+    ) -> None:
+        keyboard = KeyboardLook(request, app)
+        keyboard.choose("system")
+        size = find_node(keyboard.window, "key:AC01").sizeHint()
+
+        for look in ("system", *installed_styles()):
+            with subtests.test(look):
+                keyboard.choose(look)
+                hint = find_node(keyboard.window, "key:AC01").sizeHint()
+                idle = keyboard.color("key:AC01")
+                keyboard.send(input_key("A", "a", (), True))
+                pressed = keyboard.color("key:AC01")
+                keyboard.send(input_key("A", "a", (), False))
+
+                # Each style counts its own frame in the size, a pixel or so on each side.
+                assert abs(hint.width() - size.width()) <= 2
+                assert abs(hint.height() - size.height()) <= 2
+                assert sum(abs(a - b) for a, b in zip(idle.getRgb(), pressed.getRgb())) > 60
+
+    def test_a_chosen_style_that_is_gone_gives_the_keyboard_its_own_look(
+        self, request: pytest.FixtureRequest, app: QApplication
+    ) -> None:
+        keyboard = KeyboardLook(request, app)
+
+        keyboard.choose("gone")
+
+        assert app.styleSheet() == DEFAULT_QSS
+
+    def test_the_system_look_follows_the_system_colors(self, request: pytest.FixtureRequest, app: QApplication) -> None:
+        keyboard = KeyboardLook(request, app)
+        keyboard.choose("system")
+
+        keyboard.send(system_theme_changed("Fusion", ["Fusion"], {**keyboard.theme.system.colors(), "button": "#123456"}))
+
+        assert "#123456" in app.styleSheet()
+
+    def test_the_theme_menu_lists_what_is_installed_and_picking_applies_it(
+        self, request: pytest.FixtureRequest, app: QApplication
+    ) -> None:
+        keyboard = KeyboardLook(request, app)
+        names = ["Axidev", "System colors", *installed_styles()]
+        rows = [find_node(keyboard.window, f"keyboard:theme-menu:choice:{index}") for index in range(16)]
+
+        assert [row.text() for row in rows if not row.isHidden()] == names  # type: ignore[attr-defined]
+        keyboard.send(RuntimeEvent("button.released", {"node": "keyboard:theme-menu:choice:2", "button": "left"}))
+        assert style_name(app) == names[2].lower()
+        assert keyboard.engine.profile.state.get(("settings", "theme")) == names[2]

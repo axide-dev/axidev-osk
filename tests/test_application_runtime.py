@@ -5,6 +5,7 @@ from unittest.mock import Mock, call, patch
 
 import pytest
 from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QStyleFactory
 
 from axidev_osk.app import _set_application_icon
 from axidev_osk.messages import DataMap, MessageResult, RuntimeAction, RuntimeEvent
@@ -365,6 +366,13 @@ class TestApplicationRuntimeQuit:
         assert keyboard is not None
         assert "keyboard-grid" in nodes_by_id(keyboard)
         assert runtime.engine.profile.state.get(("app", "profile")) == "default"
+
+    def test_the_system_look_is_known_before_the_profile_starts(self, request: pytest.FixtureRequest) -> None:
+        runtime = _runtime_without_platform_services()
+        _start(request, runtime)
+
+        assert runtime.engine.profile.state.get(("system", "styles")) == QStyleFactory.keys()
+        assert runtime.engine.profile.state.get(("system", "palette")) == runtime._theme.system.colors()
 
     def test_the_theme_follows_the_state_it_reads(self, request: pytest.FixtureRequest) -> None:
         root = axidev_osk.config(

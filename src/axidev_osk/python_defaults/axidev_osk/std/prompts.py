@@ -15,7 +15,7 @@ ACCEPT_QSS = """
 QPushButton#confirmAcceptButton {
     background-color: rgba(38, 132, 70, 0.25);
     border: 1px solid rgba(80, 200, 120, 0.85);
-    color: #d8ffe3;
+    color: palette(button-text);
 }
 QPushButton#confirmAcceptButton:hover {
     background-color: rgba(56, 168, 90, 0.45);
@@ -30,7 +30,7 @@ REJECT_QSS = """
 QPushButton#confirmRejectButton {
     background-color: rgba(160, 40, 50, 0.25);
     border: 1px solid rgba(220, 90, 100, 0.85);
-    color: #ffe1e3;
+    color: palette(button-text);
 }
 QPushButton#confirmRejectButton:hover {
     background-color: rgba(190, 60, 70, 0.45);
@@ -45,7 +45,7 @@ _SPACING = 14
 
 _HINT_QSS = (
     "QLabel {"
-    "  color: rgba(220, 220, 220, 0.65);"
+    "  color: palette(placeholder-text);"
     "  font-size: 14px;"
     "  font-style: italic;"
     "  margin: 0px;"

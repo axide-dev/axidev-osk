@@ -183,12 +183,13 @@ def menu(
 
 def dropdown(
     id: str,  # noqa: A002
-    choices: Sequence[tuple[Any, str]],
+    choices: Sequence[tuple[Any, str]] | Callable[[Any], Sequence[tuple[Any, str]]],
     *,
     value: Callable[[Any], Any],
     on_select: OnSelect,
     label: str | None = None,
     group: str | None = None,
+    rows: int | None = None,
     opts: Mapping[str, Any] | None = None,
     panel_opts: Mapping[str, Any] | None = None,
 ) -> tuple[axidev_osk.Map, axidev_osk.Map]:
@@ -198,30 +199,46 @@ def dropdown(
     and the panel lights. The panel is an ``axidev_osk.scroll`` holding one
     choice per row, which scrolls once it is ``LIST_MAX_HEIGHT`` pixels tall;
     ``panel_opts`` may set another ``max_height`` or ``direction``.
+
+    ``choices`` may be a binding. A window's nodes are fixed, so ``rows`` then
+    says how many choices the list has room for, and later ones are left out.
     """
 
-    texts = {choice: text for choice, text in choices}
+    if not callable(choices):
+        rows = len(choices)
+    elif rows is None:
+        raise ValueError("A dropdown whose choices follow state needs rows")
+
+    def listed(state: Any) -> Sequence[tuple[Any, str]]:
+        return choices(state) if callable(choices) else choices
+
+    def choice(state: Any, index: int) -> tuple[Any, str] | None:
+        found = listed(state)
+        return found[index] if index < len(found) else None
 
     def button_label(state: Any) -> str:
-        current = texts.get(value(state), str(value(state)))
+        current = dict(listed(state)).get(value(state), str(value(state)))
         return f"{label}: {current} ▾" if label is not None else f"{current} ▾"
 
-    def pick(choice: Any) -> axidev_osk.Callback:
+    def row(index: int) -> axidev_osk.Map:
+        def is_current(state: Any) -> bool:
+            found = choice(state, index)
+            return found is not None and value(state) == found[0]
+
         def on_release(ctx: Any, event: Any) -> list[axidev_osk.Map]:
             del event
-            return [*close_menu(id, group), *on_select(ctx, choice)]
+            found = choice(ctx.state, index)
+            return [*close_menu(id, group), *(on_select(ctx, found[0]) if found is not None else [])]
 
-        return on_release
-
-    items = [
-        axidev_osk.button(
+        return axidev_osk.button(
             id=f"{id}:choice:{index}",
-            label=text,
-            style=lit(latched=lambda state, choice=choice: value(state) == choice),
-            on_release=pick(choice),
+            label=lambda state: (choice(state, index) or ("", ""))[1],
+            visible=lambda state: choice(state, index) is not None,
+            style=lit(latched=is_current),
+            on_release=on_release,
         )
-        for index, (choice, text) in enumerate(choices)
-    ]
+
+    items = [row(index) for index in range(rows)]
     list_opts = {"max_height": LIST_MAX_HEIGHT}
     return menu(
         id,

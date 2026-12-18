@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 from ..application.linux_permissions import open_permission_setup_terminal
@@ -21,13 +20,13 @@ from ..application.quit_controller import ApplicationQuitController
 from ..attachments.runtime import AttachmentRuntime
 from ..config.profile import ProfileConfig, RootConfig
 from ..hot_corner.service import HotCornerService
-from ..messages import MessageResult
+from ..messages import MessageResult, RuntimeEvent
 from ..services import register_services
 from ..services.keyboard import KeyboardService
 from ..services.process import ProcessService
 from ..services.saved_state import SavedStateService
 from ..services.stdio import StdioService
-from ..styles.theme import apply_theme
+from ..styles.theme import AppTheme, installed_styles
 from ..windows.builder import RuntimeWindow, build_profile_window
 from .app_messages import (
     QuitReason,
@@ -56,7 +55,7 @@ from .app_messages import (
 from .decoding import EmptyArguments
 from .dispatcher import Dispatcher, Unsubscribe
 from .engine import build_engine
-from .engine_messages import running_profile
+from .engine_messages import running_profile, system_theme_changed
 from .event_handlers import PointerDragRouter, RelativePointer, register_display_recovery, register_window_actions
 from .qt_wake import QtDispatcherWake
 from .registries import ServiceRegistry
@@ -97,9 +96,8 @@ class ApplicationRuntime:
         """
 
         self._app = app
-        # Every theme applies on top of the app's own look, so one theme never inherits another's.
-        self._base_palette = QPalette(app.palette())
-        self._base_font = QFont(app.font())
+        self._theme = AppTheme(app)
+        self._theme.changed.connect(lambda: self._dispatcher.post(self._system_theme()))
         self._show_startup_windows = show_startup_windows
         self._panel_prepared = False
         self._dispatcher = Dispatcher()
@@ -183,6 +181,7 @@ class ApplicationRuntime:
             self._quit_controller.register_quit_callback(service.stop)
         self._quit_controller.register_quit_callback(self._window_manager.close_all)
         try:
+            self._dispatcher.dispatch(self._system_theme())
             self._activate(self._profile)
             for service in self._services.autostart_services():
                 service.start(self._dispatcher)
@@ -194,6 +193,10 @@ class ApplicationRuntime:
         if self._keyboard in self._services.autostart_services():
             QTimer.singleShot(0, self._keyboard.publish_status)
         return self._app.exec()
+
+    def _system_theme(self) -> RuntimeEvent:
+        system = self._theme.system
+        return system_theme_changed(system.style, installed_styles(), system.colors())
 
     def _first_profile(self, needs_panel: bool) -> ProfileConfig:
         """The last profile used when the root config saves it and it can still run here, or the active one."""
@@ -230,9 +233,7 @@ class ApplicationRuntime:
         self._unbind_theme = engine.bindings.bind(
             theme.decode,
             "theme",
-            lambda values, _previous: apply_theme(
-                self._app, values, base_palette=self._base_palette, base_font=self._base_font
-            ),
+            lambda values, _previous: self._theme.apply(values),
             fallback=theme.initial,
         )
         self._attachments.start(profile)
