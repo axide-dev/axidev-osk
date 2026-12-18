@@ -11,8 +11,8 @@ from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.config.reader import ConfigError
 from axidev_osk.hot_corner.controller import HotCornerWindowToggleController, ScreenCorner
 from axidev_osk.messages import DataMap
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.profile_runtime import CALLBACK_FAILED, state_set
+from lua_modules import axidev_osk
 from support import HOT_CORNER_COLORS, RecordingBackend, expect_logs, hot_corner_config, make_test_engine, qt_app
 
 
@@ -62,7 +62,7 @@ class RecordingHotCorners:
         self.active = None
 
 
-def _root(attachments: list[axidev_osk.Map], windows: tuple[str, ...] = ("pad",), state: axidev_osk.Map | None = None) -> axidev_osk.Map:
+def _root(attachments: list[dict[str, Any]], windows: tuple[str, ...] = ("pad",), state: dict[str, Any] | None = None) -> dict[str, Any]:
     return axidev_osk.config(
         active_profile="p",
         profiles={
@@ -81,9 +81,9 @@ def _root(attachments: list[axidev_osk.Map], windows: tuple[str, ...] = ("pad",)
 class AttachmentHarness:
     def __init__(
         self,
-        attachments: list[axidev_osk.Map],
+        attachments: list[dict[str, Any]],
         windows: tuple[str, ...] = ("pad",),
-        state: axidev_osk.Map | None = None,
+        state: dict[str, Any] | None = None,
         *,
         hot_corner_service: bool = True,
     ) -> None:

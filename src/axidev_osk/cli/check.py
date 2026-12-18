@@ -1,14 +1,21 @@
-"""``axidev-osk check``: explore the bundled config's states and report every problem found."""
+"""``axidev-osk check``: explore a config's states and report every problem found."""
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 
 
 def register_command(parser: argparse.ArgumentParser) -> None:
-    """Set up the ``check`` command, which checks the bundled config."""
+    """Set up the ``check`` command, which checks one config."""
 
+    parser.add_argument(
+        "config",
+        nargs="?",
+        type=Path,
+        help="the config file to check; by default, the first one the keyboard would load",
+    )
     parser.add_argument(
         "--depth",
         type=_depth,
@@ -25,13 +32,15 @@ def _depth(text: str) -> int:
 
 
 def run_check(namespace: argparse.Namespace, argv: Sequence[str]) -> int:
-    """Print every problem in the bundled config and how many states were explored; return 1 on a problem."""
+    """Print which config is checked, its problems, and how many states were explored; return 1 on a problem."""
 
     del argv
     # Imported here so the parser stays free of the engine; nothing starts the GUI.
-    from ..config_check import check_config, format_report
-    from ..python_defaults.default_profile import build_default_config
+    from ..config_check import check_source, format_report
+    from ..config_files import config_sources, file_source
 
-    report = check_config(build_default_config(), namespace.depth)
+    source = config_sources()[0] if namespace.config is None else file_source(namespace.config.absolute())
+    print(f"Checking {source.name}")
+    report = check_source(source, namespace.depth)
     print(format_report(report))
     return 0 if report.ok else 1

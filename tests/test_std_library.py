@@ -8,16 +8,15 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 
+from axidev_osk.lua import LuaError
 from axidev_osk.messages import DataMap, RuntimeEvent
 from axidev_osk.nodes import BUTTON_PRESSED, BUTTON_RELEASED
-from axidev_osk.python_defaults import axidev_osk
-from axidev_osk.python_defaults.axidev_osk import std
-from axidev_osk.python_defaults.axidev_osk.std import context, controls, failures, keys, layouts, locator, prompts, wheel, windows
 from axidev_osk.config.variables import decode_state
 from axidev_osk.runtime.dispatcher import ACTION_FAILED
 from axidev_osk.runtime.engine_messages import OBSERVED_VARIABLES, input_key, keyboard_reset, window_state_changed
 from axidev_osk.runtime.profile_runtime import callback_failed, state_set
 from axidev_osk.runtime.state import StateTree
+from lua_modules import axidev_osk, context, controls, failures, keys, layouts, locator, prompts, std, wheel, windows
 from support import (
     RecordingBackend,
     build_window,
@@ -35,7 +34,7 @@ class StdHarness:
     def __init__(
         self,
         request: pytest.FixtureRequest,
-        children: list[axidev_osk.Map],
+        children: list[dict[str, Any]],
         *,
         on: dict[str, Any] | None = None,
         state: dict[str, Any] | None = None,
@@ -52,7 +51,7 @@ class StdHarness:
                 "p": axidev_osk.profile(
                     windows=[axidev_osk.window(id="pad", title="Pad", content=axidev_osk.box(id="root", children=children), **window_fields)],
                     state=std.with_state(state),
-                    on=std.with_handlers(on, also or []),
+                    on=std.with_handlers(on, also=also or []),
                 )
             },
         )
@@ -230,7 +229,7 @@ class TestKey:
         assert axidev_osk.read(harness.engine.profile.state.view(), "keyboard.status") == "plain"
 
     def test_any_field_can_be_overridden(self) -> None:
-        def custom(ctx: Any, event: Any) -> list[axidev_osk.Map]:
+        def custom(ctx: Any, event: Any) -> list[dict[str, Any]]:
             return [axidev_osk.keyboard.type_text("moo")]
 
         node = keys.letter("a", {"id": "cow", "on_release": custom, "cell": {"row": 0, "column": 0}})
@@ -242,7 +241,7 @@ class TestLayout:
     def test_a_layout_missing_a_position_is_rejected_when_built(self) -> None:
         tables = {"one": {"AD01": layouts.letter("q")}, "two": {}}
 
-        with pytest.raises(ValueError, match="Layout 'two' has no entry for AD01"):
+        with pytest.raises(LuaError, match="Layout 'two' has no entry for AD01"):
             keys.at("AD01", tables, lambda state: "one")
 
     def test_a_position_key_shows_and_sends_whatever_the_active_layout_puts_there(self, request: pytest.FixtureRequest) -> None:
@@ -385,7 +384,7 @@ class TestWheel:
         assert harness.backend.sent == [("down", "ShiftLeft", (), False), ("down", "Q", (), True), ("up", "Q"), ("up", "ShiftLeft")]
 
     def test_a_wheel_refuses_to_stop_reporting_its_size(self) -> None:
-        with pytest.raises(ValueError, match="needs report_geometry"):
+        with pytest.raises(LuaError, match="needs report_geometry"):
             wheel.wheel("w", wheel.TKL, layouts.LAYOUTS, lambda state: "us", {"report_geometry": False})
 
     def test_shapes_stay_inside_a_wheel_before_its_first_size_report(self, subtests: pytest.Subtests) -> None:
@@ -399,7 +398,7 @@ class TestWheel:
     def test_a_wheel_menu_with_another_slice_count_is_rejected_when_built(self) -> None:
         short = wheel.menu({0: ["AD01", "AD02"]})
 
-        with pytest.raises(ValueError, match=r"wheel menu \[0\] has 2 slices; every menu needs 10"):
+        with pytest.raises(LuaError, match=r"wheel menu \{0\} has 2 slices; every menu needs 10"):
             wheel.wheel("w", short, layouts.LAYOUTS, lambda state: "us")
 
     def test_the_slices_fill_the_wheel_whatever_size_it_takes(self, request: pytest.FixtureRequest, subtests: pytest.Subtests) -> None:
@@ -607,7 +606,7 @@ class TestFailureNotice:
     def _set_up(self) -> None:
         self._start()
 
-    def _start(self, content: axidev_osk.Map | None = None, on: axidev_osk.Map | None = None) -> None:
+    def _start(self, content: dict[str, Any] | None = None, on: dict[str, Any] | None = None) -> None:
         self.engine = make_test_engine(RecordingBackend())
         self.actions = record_app_actions(self.engine.dispatcher)
         root = axidev_osk.config(
@@ -630,6 +629,11 @@ class TestFailureNotice:
             ACTION_FAILED,
             {"action": action, "arguments": arguments, "stage": "execute", "exception_type": "RuntimeError", "message": "gone"},
         )
+
+    def test_a_path_with_a_missing_part_is_still_reported(self) -> None:
+        self.engine.dispatcher.dispatch(self._action_failed("state.set", {"path": ["a", None, "b"]}))
+
+        assert self.actions == [("window.show", {"window": failures.NOTICE})]
 
     def test_the_notice_lists_each_distinct_failure_once_with_its_repeats_until_ok(self, request: pytest.FixtureRequest) -> None:
         qt_app()
@@ -685,7 +689,7 @@ class TestFailureNotice:
     def test_a_state_change_handler_that_always_fails_is_shown_once_not_in_a_loop(self) -> None:
         calls: list[object] = []
 
-        def broken(ctx: Any, event: Any) -> list[axidev_osk.Map]:
+        def broken(ctx: Any, event: Any) -> list[dict[str, Any]]:
             calls.append(event["path"])
             if len(calls) > 50:
                 return []  # Stops a loop the notice failed to break, so the test fails instead of hanging.

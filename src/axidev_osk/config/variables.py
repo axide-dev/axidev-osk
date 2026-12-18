@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from ..messages import DataMap, DataValue, copy_data_value
+from ..messages import DataMap, DataValue, as_list, copy_data_value
 
 StatePath: TypeAlias = tuple[str, ...]
 
@@ -163,9 +163,10 @@ def check(var_type: VarType, value: object, path: str) -> DataValue:
             raise VariableError(f"{path} must be a {var_type.name}, got {_describe(value)}")
         return value  # type: ignore[return-value]
     if isinstance(var_type, ListOf):
-        if not isinstance(value, list):
+        items = as_list(value)
+        if items is None:
             raise VariableError(f"{path} must be a list, got {_describe(value)}")
-        return [check(var_type.item, item, f"{path}[{index}]") for index, item in enumerate(value)]
+        return [check(var_type.item, item, f"{path}[{index}]") for index, item in enumerate(items)]
     if not isinstance(value, Mapping):
         raise VariableError(f"{path} must be a map, got {_describe(value)}")
     if isinstance(var_type, MapOf):

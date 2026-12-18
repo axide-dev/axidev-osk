@@ -11,10 +11,10 @@ from axidev_osk.config.profile import ProfileConfig
 from axidev_osk.config.reader import ConfigError
 from axidev_osk.messages import DataMap
 from axidev_osk.nodes import NodeKind
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.engine_messages import keyboard_status_changed
 from axidev_osk.runtime.functions import CallbackContext
 from axidev_osk.runtime.profile_runtime import CALLBACK_FAILED, state_set
+from lua_modules import axidev_osk
 from support import RecordingBackend, build_window, find_node, make_test_engine, qt_app, start_test_profile
 
 

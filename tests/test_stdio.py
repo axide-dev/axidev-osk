@@ -16,8 +16,6 @@ import pytest
 from axidev_osk.config.reader import ConfigError
 from axidev_osk.config_check import check_config
 from axidev_osk.messages import DataMap
-from axidev_osk.python_defaults import axidev_osk
-from axidev_osk.python_defaults.axidev_osk import std
 from axidev_osk.runtime.app_messages import app_activated
 from axidev_osk.runtime.application import ApplicationRuntime
 from axidev_osk.runtime.dispatcher import Dispatcher
@@ -26,17 +24,18 @@ from axidev_osk.runtime.qt_wake import QtDispatcherWake
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
 from axidev_osk.services.process import ProcessService
-from support import RecordingBackend, expect_logs, make_test_engine, qt_app, start_test_profile, wait_until
+from lua_modules import axidev_osk, std
+from support import RecordingBackend, config_source, expect_logs, make_test_engine, qt_app, start_test_profile, wait_until
 
 # The whole app, whose profile prints, starts a program that prints, answers each message, and quits at the end of input.
 APP = """
 import sys
 from PySide6.QtWidgets import QApplication
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.application import ApplicationRuntime
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
-from support import RecordingBackend
+from lua_modules import axidev_osk
+from support import RecordingBackend, config_source
 
 def on_received(ctx, event):
     print("stray output", flush=True)
@@ -54,7 +53,7 @@ app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
 services = ServiceRegistry()
 services.register("keyboard", KeyboardService(RecordingBackend()), autostart=False)
-sys.exit(ApplicationRuntime(app, root_config=root, services=services).start())
+sys.exit(ApplicationRuntime(app, config_sources=[config_source(root)], services=services).start())
 """
 
 # Answers JSON-RPC requests, after one line that is not JSON.
@@ -139,7 +138,7 @@ class TestAppStdio:
         root = axidev_osk.config(active_profile="p", stdio="json", profiles={"p": axidev_osk.profile(windows=[])})
 
         with expect_logs(caplog, "WARNING") as logs:
-            runtime = ApplicationRuntime(qt_app(), root_config=root, services=services)
+            runtime = ApplicationRuntime(qt_app(), config_sources=[config_source(root)], services=services)
 
         assert logs == ["stdio stays off: the lock screen controls this app over standard input and output"]
         assert runtime._stdio.message_format is None
@@ -148,7 +147,7 @@ class TestAppStdio:
 class Programs:
     """An engine with the real process service, running a profile that records what it hears."""
 
-    def __init__(self, request: pytest.FixtureRequest, on: axidev_osk.Map | None = None) -> None:
+    def __init__(self, request: pytest.FixtureRequest, on: dict[str, Any] | None = None) -> None:
         qt_app()
         self.events: list[tuple[str, DataMap]] = []
         self.service = ProcessService()
@@ -158,7 +157,7 @@ class Programs:
         request.addfinalizer(self.service.deleteLater)
         request.addfinalizer(self.engine.profile.stop)
         self.service.start(self.dispatcher)
-        self.actions: list[axidev_osk.Map] = []
+        self.actions: list[dict[str, Any]] = []
         names = ("process.received", "process.exited", "action.failed")
         self.root = axidev_osk.config(
             active_profile="p",
@@ -178,7 +177,7 @@ class Programs:
     def _record(self, name: str) -> Callable[[Any, Any], None]:
         return lambda ctx, event: self.events.append((name, event))
 
-    def run(self, *actions: axidev_osk.Map) -> None:
+    def run(self, *actions: dict[str, Any]) -> None:
         """Have the profile return ``actions`` from a callback."""
 
         self.actions = list(actions)
@@ -316,7 +315,7 @@ class TestCalls:
         assert programs.engine.profile.state.get(("std", "rpc")) == {}
 
 
-def _sending_root(**options: Any) -> axidev_osk.Map:
+def _sending_root(**options: Any) -> dict[str, Any]:
     profile = axidev_osk.profile(windows=[], on={"app.activated": lambda ctx, event: [axidev_osk.stdio.send("hello")]})
     return axidev_osk.config(active_profile="p", profiles={"p": profile}, **options)
 

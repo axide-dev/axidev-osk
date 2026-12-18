@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from ..function_registry import FunctionRef, FunctionRegistry
-from ..messages import DataMap, DataValue, RuntimeAction, copy_data_value
+from ..messages import DataMap, DataValue, RuntimeAction, as_list, copy_data_value
 from .decoding import runtime_action_from_data
 from .state import ReadRecorder, StateTree, StateView
 
@@ -44,10 +44,11 @@ def call_callback(
     result = function(CallbackContext(state=state.view(recorder)), event)
     if result is None:
         return []
-    if not isinstance(result, list):
+    returned = as_list(result)
+    if returned is None:
         raise TypeError(f"Callback must return a list of actions, got {type(result).__name__}")
     actions: list[RuntimeAction] = []
-    for index, item in enumerate(result):
+    for index, item in enumerate(returned):
         if not isinstance(item, dict):
             raise TypeError(f"Callback result item {index} must be an action map")
         actions.append(runtime_action_from_data(cast(DataMap, item)))

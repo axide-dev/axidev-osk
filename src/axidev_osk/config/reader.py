@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import TypeVar
 
 from ..function_registry import FunctionRef, FunctionRegistry
-from ..messages import DataMap, copy_data_value
+from ..messages import DataMap, as_list, copy_data_value
 
 T = TypeVar("T")
 
@@ -185,14 +185,14 @@ class ConfigReader:
         ``shape`` names its items in errors.
         """
 
-        value = self.raw(key, list(default))
+        value = as_list(self.raw(key, list(default)))
         if (
-            not isinstance(value, list)
+            value is None
             or (not any_length and len(value) != len(default))
             or not all(isinstance(item, int) and not isinstance(item, bool) and item >= 0 for item in value)
         ):
             raise ConfigError(f"{self.field_path(key)} must be {shape}")
-        return tuple(value)
+        return tuple(value)  # type: ignore[arg-type]
 
     def optional_function(self, key: str) -> FunctionRef | None:
         """Read a callback field; its function is registered, never evaluated."""
@@ -206,10 +206,11 @@ class ConfigReader:
         return self._functions.register(value)
 
     def string_list(self, key: str, default: list[str] | object = _MISSING) -> tuple[str, ...]:
-        value = self.raw(key, default)
-        if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        value = as_list(self.raw(key, default))
+        strings = tuple(item for item in value or () if isinstance(item, str) and item)
+        if value is None or len(strings) != len(value):
             raise ConfigError(f"{self.field_path(key)} must be a list of non-empty strings")
-        return tuple(value)
+        return strings
 
     def child(self, key: str) -> "ConfigReader":
         return ConfigReader(self.raw(key), self.field_path(key), self._functions, self._resolver)
@@ -223,8 +224,8 @@ class ConfigReader:
     def children(self, key: str, default: object = _MISSING) -> list["ConfigReader"]:
         """Read a list of maps, skipping ``None`` items as a Lua array has no ``nil`` entries."""
 
-        value = self.raw(key, default)
-        if not isinstance(value, list):
+        value = as_list(self.raw(key, default))
+        if value is None:
             raise ConfigError(f"{self.field_path(key)} must be a list")
         return [
             ConfigReader(item, f"{self.field_path(key)}[{index}]", self._functions, self._resolver)

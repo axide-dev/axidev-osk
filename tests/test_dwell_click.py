@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from axidev_osk.config.models import DwellClickConfig
 from axidev_osk.windows.dwell_click import DwellClickController, click_at
-from axidev_osk.python_defaults import axidev_osk
+from lua_modules import axidev_osk
 from support import RecordingBackend, make_test_engine, qt_app, wait_until
 
 

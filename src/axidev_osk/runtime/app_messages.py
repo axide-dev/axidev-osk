@@ -2,7 +2,7 @@
 
 These cover windows, title-bar and resize-grip drags, dwell clicks, displays,
 hot corners, the lock-screen panel, profile switching, quit requests,
-second-launch activation, and Linux permission setup.
+second-launch activation, config files that cannot be used, and Linux permission setup.
 ``build_engine`` registers every event here, so profiles can handle them; the
 application registers the action handlers, because they need the objects it
 owns. Messages the engine itself handles (keyboard, processes, logging,
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 APP_ACTIVATED = "app.activated"
 APP_QUIT_REQUESTED = "app.quit_requested"
+CONFIG_FAILED = "config.failed"
 DWELL_COMPLETED = "dwell.completed"
 HOT_CORNER_ENTERED = "hot_corner.entered"
 HOT_CORNER_LEFT = "hot_corner.left"
@@ -93,6 +94,15 @@ class PointerMotionObservedArguments:
 @dataclass(frozen=True, slots=True)
 class QuitRequestedArguments:
     reason: str = samples(*QUIT_REASONS)
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigFailedArguments:
+    """A config that could not be used, why, and the one that runs instead."""
+
+    path: str = samples("/example/config.lua")
+    message: str = samples("example failure")
+    used: str = samples("the bundled config")
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +193,10 @@ def app_activated() -> RuntimeEvent:
 
 def app_quit_requested(reason: QuitReason) -> RuntimeEvent:
     return validated_event(APP_QUIT_REQUESTED, {"reason": reason.value}, decode_quit_requested)
+
+
+def config_failed(path: str, message: str, used: str) -> RuntimeEvent:
+    return validated_event(CONFIG_FAILED, {"path": path, "message": message, "used": used}, decode_config_failed)
 
 
 def hot_corner_entered(corner: str) -> RuntimeEvent:
@@ -324,6 +338,15 @@ def decode_quit_requested(arguments: DataMap) -> QuitRequestedArguments:
     return QuitRequestedArguments(reason=non_empty_string_value(arguments, "reason"))
 
 
+def decode_config_failed(arguments: DataMap) -> ConfigFailedArguments:
+    require_keys(arguments, ("path", "message", "used"))
+    return ConfigFailedArguments(
+        path=string_value(arguments, "path"),
+        message=string_value(arguments, "message"),
+        used=string_value(arguments, "used"),
+    )
+
+
 def decode_permission_setup_opened(arguments: DataMap) -> PermissionSetupOpenedArguments:
     require_keys(arguments, ("opened",))
     return PermissionSetupOpenedArguments(opened=bool_value(arguments, "opened"))
@@ -437,6 +460,7 @@ def register_app_events(dispatcher: "Dispatcher") -> None:
 
     dispatcher.register_event(APP_ACTIVATED, decode_empty)
     dispatcher.register_event(APP_QUIT_REQUESTED, decode_quit_requested)
+    dispatcher.register_event(CONFIG_FAILED, decode_config_failed)
     dispatcher.register_event(DWELL_COMPLETED, decode_window_point)
     dispatcher.register_event(HOT_CORNER_ENTERED, decode_hot_corner_triggered)
     dispatcher.register_event(HOT_CORNER_LEFT, decode_hot_corner_triggered)

@@ -23,8 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.register_command(
         platforms.add_parser(
             "check",
-            help="find configuration problems in the bundled config",
-            description="Explore the states the bundled config's callbacks reach and report every problem found.",
+            help="find problems in a config",
+            description="Explore the states a config's callbacks reach and report every problem found.",
         )
     )
     return parser

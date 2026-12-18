@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from axidev_osk.attachments.runtime import WindowAttachments
 from axidev_osk.config.models import HotCornerConfig
 from axidev_osk.config.profile import ProfileConfig, WindowConfig
+from axidev_osk.config_files import ConfigSource
 from axidev_osk.messages import DataMap, DataValue, MessageResult
 from axidev_osk.runtime.app_messages import APP_ACTION_DECODERS
 from axidev_osk.runtime.dispatcher import Dispatcher
@@ -37,6 +38,12 @@ HOT_CORNER_COLORS = {
 
 def hot_corner_config(**fields: Any) -> HotCornerConfig:
     return HotCornerConfig(**HOT_CORNER_COLORS, **fields)
+
+
+def config_source(root_config: object) -> ConfigSource:
+    """A place that gives ``root_config``, for code that loads configs itself."""
+
+    return ConfigSource("a test config", lambda: root_config)
 
 
 def wait_until(condition: Callable[[], object], timeout_ms: int = 2000) -> None:

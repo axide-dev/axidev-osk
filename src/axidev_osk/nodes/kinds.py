@@ -29,7 +29,7 @@ from ..components.canvas import Canvas
 from ..components.scroll.widget import SCROLLBAR_CHOICES, ScrollArea
 from ..config.profile import NodeConfig
 from ..config.reader import ConfigError, ConfigReader
-from ..messages import DataMap
+from ..messages import DataMap, as_list
 from ..runtime.decoding import non_empty_string_value, require_keys
 from ..runtime.event_fields import profile_node, samples
 from ..runtime.names import MOUSE_BUTTON_NAMES, OTHER_BUTTON
@@ -277,8 +277,9 @@ def _visible(reader: ConfigReader) -> bool:
 
 def _decode_button(reader: ConfigReader) -> ButtonOptions:
     label = reader.raw("label", "")
-    if isinstance(label, list) and all(isinstance(part, str) for part in label):
-        label = tuple(label)
+    parts = as_list(label)
+    if parts is not None and all(isinstance(part, str) for part in parts):
+        label = tuple(str(part) for part in parts)
     elif not isinstance(label, str):
         raise ConfigError(f"{reader.field_path('label')} must be a string or a list of strings")
     return ButtonOptions(

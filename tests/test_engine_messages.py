@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +11,6 @@ from PySide6.QtCore import QCoreApplication, QDeadlineTimer
 
 from axidev_osk.config.profile import ConfigDecoder
 from axidev_osk.messages import DataMap, MessageResult, RuntimeAction
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.app_messages import window_close_requested
 from axidev_osk.runtime.dispatcher import ACTION_FAILED, Dispatcher
 from axidev_osk.runtime.engine import build_engine
@@ -29,6 +29,7 @@ from axidev_osk.services.keyboard.io import KeyObservation
 from axidev_osk.services.keyboard.names import KeyNames
 from axidev_osk.services.keyboard.service import KeyboardService
 from axidev_osk.services.process import ProcessService
+from lua_modules import axidev_osk
 from support import RecordingBackend, expect_logs
 
 
@@ -233,7 +234,7 @@ class TestKeyboardEffect:
         assert len(resets) == 2
 
     def test_profile_log_and_spawn_actions_reach_the_log_and_the_process_lane(self, caplog: pytest.LogCaptureFixture) -> None:
-        def on_window_close(ctx: CallbackContext, event: DataMap) -> list[axidev_osk.Map]:
+        def on_window_close(ctx: CallbackContext, event: DataMap) -> list[dict[str, Any]]:
             del ctx, event
             return [
                 axidev_osk.log.info("hello"),

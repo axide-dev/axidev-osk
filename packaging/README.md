@@ -29,7 +29,7 @@ The `packaging/build.py` command routes Linux payload, verification, release, an
 
 ## Linux Distribution
 
-The release payload owns the Axidev OSK Python package, native input extension, static launcher, desktop entry, icon, metadata, and license files. The host supplies `/usr/bin/python3`, PySide6, Qt, Qt Wayland, LayerShellQt, and normal desktop libraries.
+The release payload owns the Axidev OSK Python package, native input extension, Lua 5.4, static launcher, desktop entry, icon, metadata, and license files. The host supplies `/usr/bin/python3`, PySide6, Qt, Qt Wayland, LayerShellQt, and normal desktop libraries.
 
 A normal installation uses these paths:
 
@@ -44,7 +44,7 @@ A normal installation uses these paths:
 
 The static Rust launcher finds its payload relative to its own location. It starts `/usr/bin/python3 -I`, adds only the payload's Python tree, then checks the host runtime before normal startup.
 
-The runtime gate requires Python 3.10 or newer. It accepts matching PySide6 and Qt releases from 6.7 up to, but not including, 7.0. It also checks the Qt X11 and Wayland platform plugins and verifies that LayerShellQt resolves against the installed Qt libraries.
+The runtime gate requires Python 3.10 or newer, in a version the payload has Lua for. It accepts matching PySide6 and Qt releases from 6.7 up to, but not including, 7.0. It also checks the Qt X11 and Wayland platform plugins and verifies that LayerShellQt resolves against the installed Qt libraries.
 
 ## Lifecycle
 
@@ -77,7 +77,7 @@ python packaging/build.py linux release
 
 The release directory contains versioned and stable payload archives, versioned and stable repository source ZIPs, the lifecycle installer, and `SHA256SUMS`. The checksums detect corrupted downloads but do not authenticate the publisher because the assets and manifest use the same download channel.
 
-`release-lock.json` records the supported architecture, minimum glibc version, pinned builder image, Rust toolchain, allowed host libraries, and virtual-machine images. Qt, PySide6, and LayerShellQt come from the host package manager, so the lock does not pin their artifacts.
+`release-lock.json` records the supported architecture, minimum glibc version, pinned builder image, Rust toolchain, the `lupa` wheels that bring Lua to each supported Python version, allowed host libraries, and virtual-machine images. Qt, PySide6, and LayerShellQt come from the host package manager, so the lock does not pin their artifacts.
 
 ## Interactive Linux Checks
 

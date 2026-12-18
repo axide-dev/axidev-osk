@@ -25,7 +25,7 @@ from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtWidgets import QWidget
 
 # AlwaysOnTopWindowConfig is a pure data record and lives in the config layer
-# so config files (and a future Lua config) can build it without importing
+# so config files can build it without importing
 # Qt-bound modules. It is re-exported here for the overlay's callers.
 from ...config.models import AlwaysOnTopWindowConfig
 from ...platform.overlay import (

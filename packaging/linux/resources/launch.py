@@ -58,6 +58,14 @@ def _runtime_details() -> dict[str, str | list[str]]:
             "install PySide6, Qt Wayland, and LayerShellQt"
         ) from exc
 
+    try:
+        from lupa import lua54
+    except ImportError as exc:
+        raise SystemExit(
+            f"axidev-osk: this release has no Lua for Python {sys.version_info.major}.{sys.version_info.minor}; "
+            "install a newer Axidev OSK release"
+        ) from exc
+
     pyside_version = _require_supported_qt("PySide6", PySide6.__version__)
     qt_version_text = QtCore.qVersion()
     qt_version = _require_supported_qt("Qt", qt_version_text)
@@ -106,6 +114,7 @@ def _runtime_details() -> dict[str, str | list[str]]:
     return {
         "axidev_io": axidev_io.version(),
         "layer_shell_plugins": str(layer_shell_root),
+        "lua": ".".join(map(str, lua54.LUA_VERSION)),
         "modules": [QtCore.__name__, QtGui.__name__, QtWidgets.__name__],
         "platform_plugins": str(plugin_root),
         "pyside": PySide6.__version__,

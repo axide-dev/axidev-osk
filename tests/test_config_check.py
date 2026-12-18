@@ -11,18 +11,17 @@ import pytest
 
 from axidev_osk.cli import main
 from axidev_osk.config_check import CheckReport, Problem, check_config
-from axidev_osk.python_defaults import axidev_osk
-from axidev_osk.python_defaults.axidev_osk import std
-from axidev_osk.python_defaults.axidev_osk.std import keys, layouts
 from axidev_osk.runtime.dispatcher import Dispatcher
 from axidev_osk.runtime.engine import build_engine
 from axidev_osk.runtime.event_fields import event_samples
 from axidev_osk.services.keyboard.names import KeyNamesUnavailable
+from lua_modules import axidev_osk, keys, layouts, std
+from support import config_source
 
 PAD = "config.profiles.p.windows[0].content"
 
 
-def _root(children: list[axidev_osk.Map], *, shared: dict[str, Any] | None = None, **profile: Any) -> axidev_osk.Map:
+def _root(children: list[dict[str, Any]], *, shared: dict[str, Any] | None = None, **profile: Any) -> dict[str, Any]:
     return axidev_osk.config(
         active_profile="p",
         state=shared,
@@ -107,8 +106,7 @@ class TestExploration:
         )
 
         problem = _problem(report, f"{PAD}.children[0]")
-        assert "KeyError" in problem.message
-        assert "colemak" in problem.message
+        assert "No layout is named 'colemak'" in problem.message
         assert len(problem.trail) == 1
         assert problem.trail[0].source == f"{PAD}.children[1].on_release"
         assert problem.trail[0].event == "button.released"
@@ -140,7 +138,7 @@ class TestExploration:
     def test_a_node_callback_gets_every_sample_of_its_event_for_its_own_node(self) -> None:
         heard: set[tuple[str, str]] = set()
 
-        def on_press(ctx: Any, event: Any) -> list[axidev_osk.Map]:
+        def on_press(ctx: Any, event: Any) -> list[dict[str, Any]]:
             heard.add((event["node"], event["button"]))
             if event["button"] == "right":
                 raise ValueError("right is not handled")
@@ -164,7 +162,7 @@ class TestExploration:
         state = {name: axidev_osk.var("boolean", False) for name in ("a", "b", "c")}
         buttons = [axidev_osk.button(id=name, label=name, on_release=_setter(name, True)) for name in ("a", "b", "c")]
 
-        def needing(*names: str, **profile: Any) -> axidev_osk.Map:
+        def needing(*names: str, **profile: Any) -> dict[str, Any]:
             return _root([*buttons, axidev_osk.label(id="needs", text=fails_when(*names))], state=state, **profile)
 
         shallow = check_config(needing("a", "b"))
@@ -184,7 +182,7 @@ class TestExploration:
         assert [summary.depth for summary in overridden.profiles] == [3]
 
     def test_profile_handlers_receive_every_marked_value_of_their_event(self) -> None:
-        def on_corner(ctx: Any, event: Any) -> list[axidev_osk.Map]:
+        def on_corner(ctx: Any, event: Any) -> list[dict[str, Any]]:
             if event["corner"] == "bottom_right":
                 raise ValueError("no bottom right")
             return []
@@ -241,7 +239,7 @@ class TestCommand:
         for config, code in ((broken, 1), (_root([]), 0)):
             output = StringIO()
             with (
-                patch("axidev_osk.python_defaults.default_profile.build_default_config", return_value=config),
+                patch("axidev_osk.config_files.config_sources", return_value=[config_source(config)]),
                 redirect_stdout(output),
             ):
                 result = main(["check"])
@@ -270,7 +268,7 @@ class TestCommand:
         for argv, code in ((["check"], 0), (["check", "--depth", "2"], 1)):
             output = StringIO()
             with (
-                patch("axidev_osk.python_defaults.default_profile.build_default_config", return_value=config),
+                patch("axidev_osk.config_files.config_sources", return_value=[config_source(config)]),
                 redirect_stdout(output),
             ):
                 result = main(argv)

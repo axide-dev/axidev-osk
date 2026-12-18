@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
 from ..function_registry import FunctionRef, FunctionRegistry
-from ..messages import MESSAGE_FORMATS, DataMap
+from ..messages import MESSAGE_FORMATS, DataMap, as_list
 from ..widget_properties import ENGINE_WIDGET_PROPERTIES
 from .models import ANCHORS, AlwaysOnTopWindowConfig, Anchor, ChromeConfig, OverlayConfig
 from .reader import ConfigError, ConfigReader, Resolver
@@ -360,7 +360,8 @@ class ConfigDecoder:
         )
         on: dict[str, tuple[FunctionRef, ...]] = {}
         for event_name, value in reader.items("on", {}):
-            functions = value if isinstance(value, list) else [value]
+            listed = as_list(value)
+            functions = [value] if listed is None else listed
             refs: list[FunctionRef] = []
             for index, function in enumerate(functions):
                 if not callable(function):

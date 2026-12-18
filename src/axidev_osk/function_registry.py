@@ -1,6 +1,6 @@
 """Stable IDs for profile functions, shared by the config decoder and the runtime.
 
-Profile functions are Python callables today and Lua functions later. The
+Profile functions are Python callables, behind which a config's Lua functions run. The
 engine only stores them behind ``FunctionRef`` IDs; queue messages carry the
 IDs, never the functions themselves.
 """

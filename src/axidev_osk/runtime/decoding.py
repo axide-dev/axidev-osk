@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from ..messages import DataMap, RuntimeAction, RuntimeEvent
+from ..messages import DataMap, RuntimeAction, RuntimeEvent, as_list
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,8 +83,8 @@ def map_value(arguments: DataMap, key: str) -> DataMap:
 def string_list_value(arguments: DataMap, key: str, *, non_empty: bool = False) -> tuple[str, ...]:
     """Decode a list of strings; ``non_empty`` also rejects an empty list or empty item."""
 
-    value = arguments[key]
-    if not isinstance(value, list):
+    value = as_list(arguments[key])
+    if value is None:
         raise TypeError(f"Argument {key!r} must be a list of strings")
     strings = tuple(item for item in value if isinstance(item, str))
     if len(strings) != len(value):

@@ -1,4 +1,4 @@
-"""Application runtime: run the profiles of one root config on the engine.
+"""Application runtime: run the profiles of the first usable root config on the engine.
 
 The runtime owns process lifecycle, services, windows, and the queue. Every
 decision about what appears and how controls behave comes from the running
@@ -9,8 +9,8 @@ root config.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from collections.abc import Sequence
+from typing import cast
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
@@ -19,6 +19,8 @@ from ..application.linux_permissions import open_permission_setup_terminal
 from ..application.quit_controller import ApplicationQuitController
 from ..attachments.runtime import AttachmentRuntime
 from ..config.profile import ProfileConfig, RootConfig
+from ..config.reader import ConfigError
+from ..config_files import ConfigSource, choose_config
 from ..hot_corner.service import HotCornerService
 from ..messages import MessageResult, RuntimeEvent
 from ..services import register_services
@@ -44,6 +46,7 @@ from .app_messages import (
     WindowCloseRequestedArguments,
     app_quit,
     app_quit_requested,
+    config_failed,
     linux_permission_setup_opened,
     profile_start,
     secure_input_panel_prepare,
@@ -75,7 +78,7 @@ class ApplicationRuntime:
         self,
         app: QApplication,
         *,
-        root_config: Mapping[str, Any],
+        config_sources: Sequence[ConfigSource],
         services: ServiceRegistry | None = None,
         confirm_quit: bool = True,
         show_startup_windows: bool = True,
@@ -83,17 +86,17 @@ class ApplicationRuntime:
         needs_panel: bool = False,
         context: Sequence[str] = (),
     ) -> None:
-        """Create the runtime for one root config.
+        """Create the runtime for the first of ``config_sources`` that can be used.
 
         Args:
             app: Existing QApplication.
-            root_config: Root config map whose active profile runs.
+            config_sources: Root configs to try in order; a profile hears ``config.failed`` for each that cannot be used.
             services: Optional pre-populated service registry for tests.
             confirm_quit: Whether quit requests may ask the profile before shutting down.
             show_startup_windows: Whether to show ``show_on_start`` windows immediately.
             saved_state: Where saved variables and the last profile are kept; ``None`` keeps nothing.
             needs_panel: Whether the app runs for the lock screen, which needs a profile with a
-                ``secure_input_panel``; a last profile without one is not started.
+                ``secure_input_panel``; a config or a last profile without one is not used.
             context: What the launch says about where and how the app runs, for profiles to read.
         """
 
@@ -127,7 +130,17 @@ class ApplicationRuntime:
             window_lookup=lambda window_id: self._window_manager.get(window_id),
             hot_corners=hot_corners if isinstance(hot_corners, HotCornerService) else None,
         )
-        self._root: RootConfig = engine.decoder().decode_config(root_config)
+
+        def decode(data: object) -> RootConfig:
+            root = engine.decoder().decode_config(data)
+            if needs_panel and not _has_panel(root.active):
+                raise ConfigError(
+                    f"config.profiles.{root.active_profile}.attachments: the lock screen needs a secure_input_panel"
+                )
+            return root
+
+        self._config = choose_config(config_sources, decode)
+        self._root: RootConfig = self._config.root
         if self._root.stdio is not None and self._services.find("secure_input_panel_worker") is not None:
             _logger.warning("stdio stays off: the lock screen controls this app over standard input and output")
         else:
@@ -189,6 +202,8 @@ class ApplicationRuntime:
             for service in self._services.autostart_services():
                 service.start(self._dispatcher)
             self._show_start_windows()
+            for failure in self._config.failures:
+                self._dispatcher.dispatch(config_failed(failure.source, failure.message, self._config.source))
         except BaseException:
             self._quit_controller.shutdown(1)
             raise

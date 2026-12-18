@@ -4,7 +4,7 @@ This document describes the standalone Linux payload, its lifecycle installer, r
 
 ## Supported Host
 
-The payload targets x86_64 Linux with glibc 2.34 or newer. It requires `/usr/bin/python3` version 3.10 or newer.
+The payload targets x86_64 Linux with glibc 2.34 or newer. It requires `/usr/bin/python3` version 3.10 or newer, in a version that has a `lupa` wheel pinned in `release-lock.json`, because that wheel brings Lua.
 
 The host supplies PySide6, Qt, Qt's X11 and Wayland platform plugins, LayerShellQt, libinput, libudev, libxkbcommon, and normal desktop libraries. PySide6 and Qt must use matching major and minor versions from 6.7 up to, but not including, 7.0.
 
@@ -39,11 +39,11 @@ axidev-osk/
   release.json
 ```
 
-The payload's Python tree contains Axidev OSK and the native `axidev_io` extension. It does not contain PySide6, Qt, or LayerShellQt.
+The payload's Python tree contains Axidev OSK, the native `axidev_io` extension, and `lupa` with Lua 5.4 built in. It does not contain PySide6, Qt, or LayerShellQt.
 
 The launcher is a static Rust executable. It resolves the payload from its own path and starts `/usr/bin/python3 -I`.
 
-`launch.py` rejects Python older than 3.10. Before normal startup or `--verify-runtime`, it checks the PySide6 and Qt range, matching major and minor versions, Qt's X11 and Wayland platform plugins, and LayerShellQt compatibility. Runtime verification then reports the resolved versions and plugin paths.
+`launch.py` rejects Python older than 3.10 and any Python version the payload has no Lua for. Before normal startup or `--verify-runtime`, it checks the PySide6 and Qt range, matching major and minor versions, Qt's X11 and Wayland platform plugins, and LayerShellQt compatibility. Runtime verification then reports the resolved versions and plugin paths.
 
 `release.json` records the payload version, architecture, minimum glibc version, host-runtime requirements, and the SHA-256 digest of every regular file.
 
@@ -62,9 +62,10 @@ The inner build performs these steps:
 1. Build the vendored input backend wheel.
 2. Build the Axidev OSK wheel.
 3. Install both wheels into the payload's Python tree without dependencies or bytecode.
-4. Build the static Rust launcher.
-5. Install desktop resources, icons, licenses, and metadata.
-6. Verify file checksums, launcher linkage, native input dependencies, and the host-library allowlist.
+4. Download the pinned `lupa` wheels, check their checksums, and install their Lua 5.4 modules.
+5. Build the static Rust launcher.
+6. Install desktop resources, icons, licenses, and metadata.
+7. Verify file checksums, launcher linkage, native input dependencies, and the host-library allowlist.
 
 The default output is `dist/linux/axidev-osk`.
 
