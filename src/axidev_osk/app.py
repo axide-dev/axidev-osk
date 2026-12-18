@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import locale
 import logging
 import os
 import sys
@@ -13,7 +14,7 @@ from importlib.resources import files
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from .python_defaults.default_profile import build_default_config
+from .config_files import config_sources
 from .runtime.application import ApplicationRuntime
 from .runtime.registries import ServiceRegistry
 from .services.keyboard import KeyboardService
@@ -123,12 +124,15 @@ def main(*, mode: ApplicationMode = ApplicationMode.DESKTOP, context: str = "") 
         raise RuntimeError(f"{mode.value} requires KWin's privileged input-method connection")
     lock_lifecycle = mode == ApplicationMode.PLASMA_LOCK
     app = QApplication([sys.argv[0]])
+    # Qt adopts the system's locale, which would make Lua write and sort numbers and text its way.
+    locale.setlocale(locale.LC_NUMERIC, "C")
+    locale.setlocale(locale.LC_COLLATE, "C")
     app.setApplicationName("axidev-osk")
     _set_application_icon(app)
     app.setQuitOnLastWindowClosed(False)
     runtime = ApplicationRuntime(
         app,
-        root_config=build_default_config(),
+        config_sources=config_sources(),
         services=_input_panel_services(app, overlay_backend, mode=mode),
         confirm_quit=overlay_backend != OverlayBackend.WAYLAND_INPUT_PANEL,
         show_startup_windows=not lock_lifecycle,

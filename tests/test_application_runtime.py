@@ -10,8 +10,6 @@ from PySide6.QtWidgets import QStyleFactory
 from axidev_osk.app import _set_application_icon
 from axidev_osk.messages import DataMap, MessageResult, RuntimeAction, RuntimeEvent
 from axidev_osk.nodes import BUTTON_RELEASED
-from axidev_osk.python_defaults import axidev_osk
-from axidev_osk.python_defaults.default_profile import build_default_config
 from axidev_osk.runtime.app_messages import (
     APP_ACTION_DECODERS,
     APP_QUIT_REQUESTED,
@@ -39,20 +37,21 @@ from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
 from axidev_osk.windows.builder import build_profile_window
-from support import RecordingBackend, expect_logs, has_pending, nodes_by_id, qt_app
+from lua_modules import axidev_osk, build_default_config
+from support import RecordingBackend, config_source, expect_logs, has_pending, nodes_by_id, qt_app
 
 _KEYBOARD_WINDOW = "keyboard"
 
 
 def _runtime_without_platform_services(
-    root_config: axidev_osk.Map | None = None,
+    root_config: dict[str, Any] | None = None,
     **options: Any,
 ) -> ApplicationRuntime:
     services = ServiceRegistry()
     services.register("keyboard", KeyboardService(RecordingBackend()), autostart=False)
     return ApplicationRuntime(
         qt_app(),
-        root_config=root_config if root_config is not None else build_default_config(),
+        config_sources=[config_source(root_config if root_config is not None else build_default_config())],
         services=services,
         **{"show_startup_windows": False, **options},
     )
@@ -74,7 +73,7 @@ def _start(request: pytest.FixtureRequest, runtime: ApplicationRuntime) -> None:
         runtime.start()
 
 
-def _bare_root(on: dict[str, Any] | None = None) -> axidev_osk.Map:
+def _bare_root(on: dict[str, Any] | None = None) -> dict[str, Any]:
     return axidev_osk.config(
         active_profile="p",
         profiles={
@@ -237,7 +236,7 @@ class TestApplicationRuntimePointerDrag:
         services.register("keyboard", KeyboardService(RecordingBackend()), autostart=False)
         services.register("wayland_relative_pointer", service, autostart=False)
         runtime = ApplicationRuntime(
-            qt_app(), root_config=build_default_config(), services=services, show_startup_windows=False
+            qt_app(), config_sources=[config_source(build_default_config())], services=services, show_startup_windows=False
         )
         _start(request, runtime)
         window = Mock()
@@ -257,7 +256,7 @@ class TestApplicationRuntimeProfile:
     def test_app_activated_reaches_profile_callbacks(self, request: pytest.FixtureRequest) -> None:
         seen: list[DataMap] = []
 
-        def on_activated(ctx: Any, event: DataMap) -> list[axidev_osk.Map]:
+        def on_activated(ctx: Any, event: DataMap) -> list[dict[str, Any]]:
             del ctx
             seen.append(event)
             return []
@@ -453,7 +452,7 @@ class TestApplicationRuntimeQuit:
     def test_quitting_waits_for_queued_work_and_nothing_runs_after_shutdown(self, request: pytest.FixtureRequest) -> None:
         reopened: list[DataMap] = []
 
-        def reopen(ctx: Any, event: DataMap) -> list[axidev_osk.Map]:
+        def reopen(ctx: Any, event: DataMap) -> list[dict[str, Any]]:
             del ctx
             reopened.append(event)
             return [axidev_osk.window.show("pad")]
@@ -553,14 +552,14 @@ class TestApplicationRuntimeQuit:
 
 
 def _switch_root(
-    on_go: Any, *, extra: dict[str, axidev_osk.Map] | None = None, panels: tuple[str, ...] = (), keep_position: bool = True
-) -> axidev_osk.Map:
+    on_go: Any, *, extra: dict[str, dict[str, Any]] | None = None, panels: tuple[str, ...] = (), keep_position: bool = True
+) -> dict[str, Any]:
     """Two profiles, ``a`` and ``b``, each showing a ``pad`` window and recording ``app.activated``.
 
     The profiles named in ``panels`` put their lock-screen panel on ``pad``.
     """
 
-    def profile(name: str, children: list[axidev_osk.Map]) -> axidev_osk.Map:
+    def profile(name: str, children: list[dict[str, Any]]) -> dict[str, Any]:
         return axidev_osk.profile(
             state={"count": axidev_osk.var("integer", 0), "activated": axidev_osk.var(axidev_osk.list_of("string"))},
             windows=[
@@ -587,7 +586,7 @@ def _switch_root(
     )
 
 
-def _profile_c() -> axidev_osk.Map:
+def _profile_c() -> dict[str, Any]:
     """A profile that records the ``visible`` value of every ``window.state_changed`` it hears."""
 
     return axidev_osk.profile(
@@ -598,13 +597,13 @@ def _profile_c() -> axidev_osk.Map:
 
 
 class TestProfileSwitch:
-    def _runtime(self, request: pytest.FixtureRequest, root: axidev_osk.Map, *, show_startup_windows: bool = True) -> ApplicationRuntime:
+    def _runtime(self, request: pytest.FixtureRequest, root: dict[str, Any], *, show_startup_windows: bool = True) -> ApplicationRuntime:
         self.backend = RecordingBackend()
         services = ServiceRegistry()
         services.register("keyboard", KeyboardService(self.backend), autostart=False)
         runtime = ApplicationRuntime(
             qt_app(),
-            root_config=root,
+            config_sources=[config_source(root)],
             services=services,
             show_startup_windows=show_startup_windows,
             context=["login", "theme=dark"],
@@ -794,14 +793,14 @@ class TestProfileSwitch:
 
 
 class TestSecureInputPanelLifecycle:
-    def _runtime(self, request: pytest.FixtureRequest, root_config: axidev_osk.Map | None = None) -> tuple[ApplicationRuntime, RecordingBackend, KeyboardService]:
+    def _runtime(self, request: pytest.FixtureRequest, root_config: dict[str, Any] | None = None) -> tuple[ApplicationRuntime, RecordingBackend, KeyboardService]:
         backend = RecordingBackend()
         keyboard = KeyboardService(backend)
         services = ServiceRegistry()
         services.register("keyboard", keyboard, autostart=False)
         runtime = ApplicationRuntime(
             qt_app(),
-            root_config=root_config if root_config is not None else build_default_config(),
+            config_sources=[config_source(root_config if root_config is not None else build_default_config())],
             services=services,
             show_startup_windows=False,
         )

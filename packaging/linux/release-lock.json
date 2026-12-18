@@ -9,6 +9,35 @@
     "version": "1.89.0",
     "target": "x86_64-unknown-linux-musl"
   },
+  "lupa": {
+    "version": "2.9",
+    "wheels": [
+      {
+        "url": "https://files.pythonhosted.org/packages/d9/b8/72e4a8d2985ae377d83d6217ef2de95bd1b53d02308073896f04bd3f00cb/lupa-2.9-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "f629f95264d300e065a921a4010078ad4901ab3a12af7e56d6fe53afde8e3c7a"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/14/d8/f30a0fe29386071208c1f4a9e0172cde45748fc7473b6ba609390517557a/lupa-2.9-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "bffeb8e5117b5e98de0a9de4fa3a9e57cfdb57bd2c24779bbd7bcda6089cd128"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/ba/ae/f27adaae16a49decd90ddb1f36914d4757af01ad2197e904eea9d34da82d/lupa-2.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "0c3881d11fb341a5f7ef3c5d3a353e0528bb879f2cca857f6e2b7674d9c27785"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/34/f2/47fa0921e637fb24ee94e9725ca7bfbed5d07f0256e69f8b857289a5915c/lupa-2.9-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "06db09fdb38e63cba17813d236a0810aa930230b2b4266349338366790c4e593"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/a7/b4/f282ed7c6c12bfc94185b98661d36d20b400b99bf7bf5ab9932a2d7994e3/lupa-2.9-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "d3eb393bcdaf7de0c0713a53c1976093a964a78885293c06319d8a32e6341467"
+      },
+      {
+        "url": "https://files.pythonhosted.org/packages/fb/96/73fb97c2b4b3e4aba72be013d0424b244c4980b926b5d0bd81327de75a99/lupa-2.9-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        "sha256": "0ef1a3c38c70e356a70e8e3558911dce88f948db246b6006f29dcb045de2f136"
+      }
+    ]
+  },
   "system_libraries": [
     "ld-linux-x86-64.so.2",
     "libc.so.6",

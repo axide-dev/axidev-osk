@@ -13,7 +13,6 @@ from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.components.pointer_locator import PointerLocator
 from axidev_osk.config.models import ChromeConfig, OverlayConfig
 from axidev_osk.config.profile import Live, ProfileConfig, StyleConfig, WindowValues
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.messages import DataMap
 from axidev_osk.nodes import BUTTON_PRESSED
 from axidev_osk.runtime.app_messages import (
@@ -34,17 +33,18 @@ from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.windows.builder import RuntimeWindow, build_profile_window
 from axidev_osk.windows.chrome import OverlayResizeHandle, OverlayTitleBar
 from axidev_osk.config.models import ANCHORS, Anchor
+from lua_modules import axidev_osk
 from support import FakeOverlay, RecordingBackend, make_test_engine, qt_app, start_test_profile, wait_until
 
 _CONFIGURE_OVERLAY = "axidev_osk.windows.builder.configure_always_on_top_window"
 
 
 def _root(
-    attachments: list[axidev_osk.Map] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
     windows: tuple[str, ...] = ("pad",),
-    state: axidev_osk.Map | None = None,
+    state: dict[str, Any] | None = None,
     **window_fields: Any,
-) -> axidev_osk.Map:
+) -> dict[str, Any]:
     return axidev_osk.config(
         active_profile="p",
         profiles={
@@ -77,9 +77,9 @@ class WindowHarness:
 
     def __init__(
         self,
-        attachments: list[axidev_osk.Map] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
         windows: tuple[str, ...] = ("pad",),
-        state: axidev_osk.Map | None = None,
+        state: dict[str, Any] | None = None,
         **window_fields: Any,
     ) -> None:
         qt_app()

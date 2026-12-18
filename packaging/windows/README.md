@@ -117,6 +117,13 @@ accessibility entry and its current-user configuration membership.
 
 ## Security Scope
 
+`C:\ProgramData\axidev-osk` is the folder of the config every account shares.
+The installer creates it and lets only administrators and the `SYSTEM` account
+write in it, because Windows may run that config as `SYSTEM` on secure desktops.
+The install stops if the folder already exists and it, or anything in it,
+belongs to another account or is a link. The uninstaller leaves the folder and its config in
+place.
+
 The development certificate is local and self-signed. Do not export it with
 its private key, commit it, or use it for public releases. Windows may run the
 normal application under the `SYSTEM` account on secure desktops. The future

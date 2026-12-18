@@ -7,6 +7,7 @@ manifest = Path(SPECPATH) / "axidev-osk.manifest"
 icon_directory = repo_root / "src" / "axidev_osk" / "assets"
 icon_svg = icon_directory / "axidev-osk.svg"
 icon_ico = icon_directory / "axidev-osk.ico"
+package = repo_root / "src" / "axidev_osk"
 resources_dll = Path(SPECPATH) / "axidev-osk-resources.dll"
 
 analysis = Analysis(
@@ -20,8 +21,10 @@ analysis = Analysis(
         (str(icon_svg), "axidev_osk/assets"),
         (str(icon_ico), "axidev_osk/assets"),
         (str(resources_dll), "."),
+        (str(package / "lua" / "prelude.lua"), "axidev_osk/lua"),
+        (str(package / "lua_defaults"), "axidev_osk/lua_defaults"),
     ],
-    hiddenimports=[],
+    hiddenimports=["lupa.lua54"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -17,7 +17,7 @@
           python = pkgs.python3;
           axidev-io = python.pkgs.buildPythonPackage {
             pname = "axidev-io";
-            version = "0.7.4";
+            version = "0.7.9";
             pyproject = true;
             src = ./vendor/axidev-io-python;
 
@@ -46,12 +46,14 @@
             src = self;
 
             nativeBuildInputs = with pkgs; [
+              qt6.wrapQtAppsHook
               python.pkgs.setuptools
               python.pkgs.wheel
             ];
 
             propagatedBuildInputs = [
               axidev-io
+              python.pkgs.lupa
               python.pkgs.pyside6
             ];
 
@@ -66,6 +68,12 @@
             postInstall = ''
               install -Dm0644 packaging/linux/resources/70-axidev-io-uinput.rules \
                 $out/lib/udev/rules.d/70-axidev-io-uinput.rules
+            '';
+
+            # The Python wrapper also sets what Qt needs, so the program is wrapped once.
+            dontWrapQtApps = true;
+            preFixup = ''
+              makeWrapperArgs+=("''${qtWrapperArgs[@]}")
             '';
 
             doCheck = false;
@@ -88,6 +96,7 @@
           default = pkgs.mkShell {
             packages = with pkgs; [
               python3
+              python3Packages.lupa
               python3Packages.pyside6
               qt6.qtwayland
               kdePackages.layer-shell-qt

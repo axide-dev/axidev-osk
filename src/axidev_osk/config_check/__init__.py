@@ -17,6 +17,7 @@ from collections.abc import Mapping
 
 from ..config.profile import ProfileConfig, RootConfig
 from ..config.reader import ConfigError
+from ..config_files import ConfigSource
 from ..messages import DataMap
 from ..runtime.app_messages import APP_ACTION_DECODERS
 from ..runtime.dispatcher import Dispatcher
@@ -30,7 +31,7 @@ from .actions import ActionRules
 from .explorer import ProfileExplorer, profile_items
 from .report import CheckReport, Problem, ProfileSummary, Step, format_report
 
-__all__ = ["CheckReport", "Problem", "ProfileSummary", "Step", "check_config", "format_report"]
+__all__ = ["CheckReport", "Problem", "ProfileSummary", "Step", "check_config", "check_source", "format_report"]
 
 
 class _NoEffects:
@@ -38,6 +39,17 @@ class _NoEffects:
 
     def __getattr__(self, name: str) -> object:
         raise RuntimeError(f"The config check never runs actions ({name})")
+
+
+def check_source(source: ConfigSource, depth: int | None = None) -> CheckReport:
+    """Load ``source`` and check it as ``check_config`` does; a config that cannot be loaded is a problem."""
+
+    started = time.perf_counter()
+    try:
+        data = source.load()
+    except Exception as exc:
+        return _failed(Problem(None, source.name, str(exc)), started)
+    return check_config(data, depth)
 
 
 def check_config(data: object, depth: int | None = None) -> CheckReport:

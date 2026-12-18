@@ -13,7 +13,9 @@ sudo pacman -U axidev-osk-*.pkg.tar.zst
 
 ## Runtime Dependencies
 
-The package depends on system `pyside6`, `qt6-wayland`, and `layer-shell-qt`. They are intentionally not bundled so the Qt ABI used by PySide6 and layer-shell-qt stays compatible.
+The package depends on system `python-lupa`, which brings Lua 5.4.
+
+It also depends on system `pyside6`, `qt6-wayland`, and `layer-shell-qt`. These three are intentionally not bundled so the Qt ABI used by PySide6 and layer-shell-qt stays compatible.
 
 ## uinput Permissions
 

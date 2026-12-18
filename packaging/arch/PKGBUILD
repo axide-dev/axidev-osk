@@ -10,6 +10,7 @@ license=('GPL-3.0-only' 'MIT')
 depends=(
   'python'
   'pyside6'
+  'python-lupa'
   'qt6-wayland'
   'layer-shell-qt'
   'libinput'

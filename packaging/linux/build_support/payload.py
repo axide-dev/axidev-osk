@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -142,6 +143,7 @@ def _build_payload_inner(output: Path) -> None:
         python_root = payload / "lib" / "python"
 
         _install_python_tree(python_root, temp)
+        _install_lua(lock, payload, temp)
         _build_launcher(lock, payload, temp)
         _install_payload_resources(payload)
         _write_release_metadata(payload, lock)
@@ -205,6 +207,43 @@ def _install_python_tree(python_root: Path, temp: Path) -> None:
         ]
     )
     shutil.rmtree(python_root / "bin", ignore_errors=True)
+
+
+def _install_lua(lock: dict[str, Any], payload: Path, temp: Path) -> None:
+    """Install lupa's Lua 5.4 for every Python version a wheel is pinned for, since the host chooses its Python.
+
+    The wheels differ only in their compiled modules, whose file names carry
+    the Python version, so one package holds them all.
+    """
+
+    downloads = temp / "lupa"
+    downloads.mkdir()
+    shared = {"lupa/__init__.py", "lupa/version.py"}
+    for wheel in lock["lupa"]["wheels"]:
+        archive = downloads / wheel["url"].rsplit("/", 1)[1]
+        print("+ download", wheel["url"], flush=True)
+        try:
+            with urllib.request.urlopen(wheel["url"], timeout=60) as response, archive.open("wb") as stream:
+                shutil.copyfileobj(response, stream)
+        except OSError as exc:
+            raise BuildError(f"cannot download {wheel['url']}: {exc}") from exc
+        if sha256(archive) != wheel["sha256"]:
+            raise BuildError(f"checksum mismatch for {archive.name}")
+        with zipfile.ZipFile(archive) as bundle:
+            modules = [name for name in bundle.namelist() if re.fullmatch(r"lupa/lua54\.[^/]+\.so", name)]
+            if len(modules) != 1:
+                raise BuildError(f"{archive.name} does not hold exactly one Lua 5.4 module")
+            for name in (*shared, *modules):
+                target = payload / "lib" / "python" / name
+                content = bundle.read(name)
+                if target.exists() and target.read_bytes() != content:
+                    raise BuildError(f"the lupa wheels disagree on {name}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+            license_text = bundle.read(f"lupa-{lock['lupa']['version']}.dist-info/licenses/LICENSE.txt")
+    license_path = payload / "share" / "licenses" / "LICENSE.lupa"
+    license_path.parent.mkdir(parents=True, exist_ok=True)
+    license_path.write_bytes(license_text)
 
 
 def _build_launcher(lock: dict[str, Any], payload: Path, temp: Path) -> None:

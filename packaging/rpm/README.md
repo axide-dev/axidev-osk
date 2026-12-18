@@ -2,10 +2,13 @@
 
 This directory contains the Fedora/RPM packaging recipe for Axidev OSK.
 
-The spec builds both packages from the release source archive:
+The spec builds these wheels, the first two from the release source archive:
 
 - `axidev-io` from `vendor/axidev-io-python`
 - `axidev-osk` from the repository root
+- `lupa` from its own source archive, with the Lua 5.4 it carries, because Fedora builds `python3-lupa` with LuaJIT
+
+The RPM conflicts with `python3-lupa`, since both install the `lupa` module.
 
 `axidev-io` is bundled in this RPM for now. The intended long-term shape is a separate `python3-axidev-io` package once `axidev-io` is published independently.
 
@@ -14,8 +17,9 @@ The spec builds both packages from the release source archive:
 From a source tree matching the release archive layout:
 
 ```bash
-sudo dnf install rpm-build pyproject-rpm-macros python3-devel gcc \
+sudo dnf install rpm-build rpmdevtools pyproject-rpm-macros python3-devel python3-setuptools gcc \
     libinput-devel systemd-devel libxkbcommon-devel
+spectool -g -R packaging/rpm/axidev-osk.spec
 rpmbuild -ba packaging/rpm/axidev-osk.spec
 ```
 

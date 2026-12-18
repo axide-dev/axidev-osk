@@ -4,14 +4,14 @@ from unittest.mock import patch
 
 import pytest
 
-from axidev_osk.python_defaults.default_profile import build_default_config
 from axidev_osk.runtime.app_messages import QuitReason
 from axidev_osk.runtime.application import ApplicationRuntime
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services import register_services
 from axidev_osk.services.displays import DisplayService
 from axidev_osk.services.keyboard import KeyboardService
-from support import RecordingBackend, make_test_engine, qt_app
+from lua_modules import build_default_config
+from support import RecordingBackend, config_source, make_test_engine, qt_app
 
 
 class RecordingService:
@@ -90,7 +90,7 @@ class TestServiceRegistry:
         services.register("second", RecordingService("second", calls))
         runtime = ApplicationRuntime(
             qt_app(),
-            root_config=build_default_config(),
+            config_sources=[config_source(build_default_config())],
             services=services,
             confirm_quit=False,
             show_startup_windows=False,

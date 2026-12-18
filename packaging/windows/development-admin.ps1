@@ -43,6 +43,48 @@ $ShortcutBaseName = [IO.Path]::GetFileNameWithoutExtension($ShortcutPath)
 $ShortcutNewPath = Join-Path $ShortcutDirectory "$ShortcutBaseName.new.lnk"
 $ShortcutOldPath = Join-Path $ShortcutDirectory "$ShortcutBaseName.old.lnk"
 
+function Protect-MachineConfiguration {
+    # Windows may run the keyboard as SYSTEM on secure desktops, and a config is a program,
+    # so only administrators may write the config every account shares.
+    $path = Join-Path $env:ProgramData "axidev-osk"
+    if (-not (Test-Path -LiteralPath $path)) {
+        New-Item -ItemType Directory -Path $path | Out-Null
+        & icacls.exe $path /setowner "*S-1-5-32-544" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cannot set the owner of $path."
+        }
+    }
+    # Each folder is closed before its content is read, so nobody can add to it meanwhile.
+    $root = $true
+    $pending = New-Object System.Collections.Queue
+    $pending.Enqueue($path)
+    while ($pending.Count -gt 0) {
+        $item = Get-Item -LiteralPath $pending.Dequeue() -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$($item.FullName) is a link. Check it, then delete it."
+        }
+        $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin @("S-1-5-18", "S-1-5-32-544")) {
+            throw "$($item.FullName) does not belong to the administrators. Check it, then delete it or change its owner."
+        }
+        & icacls.exe $item.FullName /reset /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cannot reset the permissions of $($item.FullName)."
+        }
+        if ($root) {
+            & icacls.exe $item.FullName /inheritance:r /grant:r `
+                "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /Q | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                throw "Cannot restrict $path to administrators."
+            }
+            $root = $false
+        }
+        if ($item.PSIsContainer) {
+            Get-ChildItem -LiteralPath $item.FullName -Force | ForEach-Object { $pending.Enqueue($_.FullName) }
+        }
+    }
+}
+
 function Stop-AxidevOsk {
     $deadline = (Get-Date).AddSeconds(10)
     $emptyChecks = 0
@@ -305,6 +347,7 @@ Assert-ExpectedSignature $sourceExecutable "executable"
 Assert-ExpectedSignature $sourceResourceDll "resource DLL"
 
 try {
+    Protect-MachineConfiguration
     Import-Certificate -FilePath $CertificatePath -CertStoreLocation "Cert:\LocalMachine\Root" | Out-Null
     Import-Certificate -FilePath $CertificatePath -CertStoreLocation "Cert:\LocalMachine\TrustedPublisher" | Out-Null
 

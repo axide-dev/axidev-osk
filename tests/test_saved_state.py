@@ -2,26 +2,28 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from axidev_osk.config.variables import VariableError, decode_state
-from axidev_osk.python_defaults import axidev_osk
-from axidev_osk.python_defaults.default_profile import KEYBOARD, build_default_config
 from axidev_osk.runtime.app_messages import profile_switch, secure_input_panel_prepare, window_show
 from axidev_osk.runtime.application import ApplicationRuntime
 from axidev_osk.runtime.profile_runtime import state_add, state_append, state_set
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
 from axidev_osk.services.saved_state import SavedStateService
-from support import RecordingBackend, expect_logs, find_node, qt_app, wait_until
+from lua_modules import axidev_osk, build_default_config, default_profile
+from support import RecordingBackend, config_source, expect_logs, find_node, qt_app, wait_until
+
+KEYBOARD = default_profile.KEYBOARD
 
 
-def _root() -> axidev_osk.Map:
+def _root() -> dict[str, Any]:
     """Two profiles that each save a list of their own; only ``a`` can run on the lock screen."""
 
-    def profile(panel: bool) -> axidev_osk.Map:
+    def profile(panel: bool) -> dict[str, Any]:
         return axidev_osk.profile(
             windows=[axidev_osk.window(id="pad", title="Pad", content=axidev_osk.box(id="root"))],
             state={"own": axidev_osk.var(axidev_osk.list_of("string"), saved=True)},
@@ -42,7 +44,7 @@ def _root() -> axidev_osk.Map:
 class App:
     """The real application runtime over one state file, without the Qt event loop or signal handlers."""
 
-    def __init__(self, request: pytest.FixtureRequest, path: Path, root: axidev_osk.Map | None = None, **options: bool) -> None:
+    def __init__(self, request: pytest.FixtureRequest, path: Path, root: dict[str, Any] | None = None, **options: bool) -> None:
         app = qt_app()
         look = (app.styleSheet(), app.palette(), app.font())
         request.addfinalizer(lambda: (app.setStyleSheet(look[0]), app.setPalette(look[1]), app.setFont(look[2])))
@@ -50,7 +52,7 @@ class App:
         services.register("keyboard", KeyboardService(RecordingBackend()), autostart=False)
         self.runtime = ApplicationRuntime(
             app,
-            root_config=root or _root(),
+            config_sources=[config_source(root or _root())],
             services=services,
             show_startup_windows=False,
             saved_state=SavedStateService(path),

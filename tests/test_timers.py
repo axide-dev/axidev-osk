@@ -6,8 +6,8 @@ import pytest
 from PySide6.QtTest import QTest
 
 from axidev_osk.messages import RuntimeAction, RuntimeEvent
-from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.timers import TIMER_ELAPSED
+from lua_modules import axidev_osk
 from support import RecordingBackend, make_test_engine, qt_app, start_test_profile, wait_until
 
 

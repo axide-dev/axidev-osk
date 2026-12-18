@@ -2,6 +2,7 @@ import gc
 import re
 import weakref
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from PySide6.QtCore import QPoint, QEvent
@@ -10,13 +11,12 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.config.reader import ConfigError
+from axidev_osk.lua import LuaError
 from axidev_osk.messages import RuntimeEvent
-from axidev_osk.python_defaults import axidev_osk, default_profile
-from axidev_osk.python_defaults.axidev_osk.std import themes
-from axidev_osk.python_defaults.default_profile import build_default_config
 from axidev_osk.runtime.engine_messages import input_key, system_theme_changed
 from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.styles.theme import AppTheme, installed_styles, widgets_kept
+from lua_modules import axidev_osk, build_default_config, default_profile, themes
 from support import (
     FakeOverlay,
     RecordingBackend,
@@ -57,7 +57,7 @@ def style_name(app: QApplication) -> str:
     return app.style().name().lower()
 
 
-def _decode(theme: axidev_osk.Map) -> object:
+def _decode(theme: dict[str, Any]) -> object:
     root = axidev_osk.config(
         active_profile="p",
         profiles={"p": axidev_osk.profile(theme=theme, windows=[axidev_osk.window(id="w", title="w", content=axidev_osk.box(id="r"))])},
@@ -353,15 +353,17 @@ class TestCustomThemes:
     """Themes a config adds to its list, chosen in the keyboard's menu."""
 
     def _keyboard(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch, *added: axidev_osk.Map
+        self, request: pytest.FixtureRequest, app: QApplication, *added: dict[str, Any]
     ) -> KeyboardLook:
-        monkeypatch.setattr(default_profile, "THEMES", [*default_profile.THEMES, *added])
+        listed = default_profile.THEMES
+        request.addfinalizer(lambda: setattr(default_profile, "THEMES", listed))
+        default_profile.THEMES = [*listed, *added]
         return KeyboardLook(request, app)
 
     def test_a_theme_in_the_list_is_in_the_menu_and_colors_the_keyboard(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST))
+        keyboard = self._keyboard(request, app, themes.theme("Forest", **FOREST))
 
         row = find_node(keyboard.window, "keyboard:theme-menu:choice:2")
         assert row.text() == "Forest"  # type: ignore[attr-defined]
@@ -377,7 +379,7 @@ class TestCustomThemes:
     def test_the_glow_and_the_corner_indicator_follow_the_theme(self) -> None:
         theme = themes.theme("Forest", **FOREST, edge="#223344", latched="#556677")
 
-        def current(_state: object) -> axidev_osk.Map:
+        def current(_state: object) -> dict[str, Any]:
             return theme
 
         assert themes.pointer_locator(current)["gap_color"](None) == "#223344"
@@ -389,12 +391,21 @@ class TestCustomThemes:
             "indicator_center": "556677",
         }
 
+    def test_a_field_taken_away_is_made_from_the_colors_again(self) -> None:
+        plain = themes.theme("Forest", **FOREST)
+        cleared = themes.theme("Forest", **FOREST, palette=axidev_osk.null, style=axidev_osk.null)
+
+        state: dict[str, object] = {}
+        looks = [themes.look(lambda _state, entry=entry: entry)["palette"](state) for entry in (plain, cleared)]
+        assert looks[0] == looks[1]
+        assert looks[0]["window"] == FOREST["window"]
+
     def test_a_theme_may_set_its_font_its_style_and_its_own_rules(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
         font = {"families": ["Forest Sans"], "pixel_size": 15}
         rules = "QPushButton { color: ${accent}; }"
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST, font=font, style="Fusion", qss=rules))
+        keyboard = self._keyboard(request, app, themes.theme("Forest", **FOREST, font=font, style="Fusion", qss=rules))
 
         keyboard.choose("Forest")
 
@@ -404,9 +415,9 @@ class TestCustomThemes:
         assert style_name(app) == "fusion"
 
     def test_a_theme_with_the_id_of_a_style_takes_its_place(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("My Fusion", id="Fusion", **FOREST))
+        keyboard = self._keyboard(request, app, themes.theme("My Fusion", id="Fusion", **FOREST))
 
         keyboard.choose("Fusion")
 
@@ -422,7 +433,7 @@ class TestCustomThemes:
         ],
     )
     def test_a_mistake_names_the_theme_and_the_field(self, fields: dict[str, object], problem: str) -> None:
-        with pytest.raises(ValueError, match="Theme 'Forest'") as raised:
+        with pytest.raises(LuaError, match="Theme 'Forest'") as raised:
             themes.theme("Forest", **fields)
 
         assert problem in str(raised.value)

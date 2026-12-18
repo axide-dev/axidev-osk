@@ -49,6 +49,14 @@ def copy_data_value(value: object, *, path: str = "value") -> DataValue:
     raise TypeError(f"{path} contains unsupported value {type(value).__name__}")
 
 
+def as_list(value: object) -> list[object] | None:
+    """``value`` when it is a list, an empty list for an empty map, which is the same table in Lua, or ``None``."""
+
+    if isinstance(value, list):
+        return value
+    return [] if value == {} else None
+
+
 def data_equal(left: DataValue, right: DataValue) -> bool:
     """Compare plain data the way Lua does: ``True`` is not ``1``, while ``1`` equals ``1.0``."""
 

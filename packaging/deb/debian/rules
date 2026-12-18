@@ -1,15 +1,25 @@
 #!/usr/bin/make -f
 
 export PYBUILD_NAME=axidev-osk
+# Without it, Debian's Python installs into /usr/local, which a package may not do.
+export DEB_PYTHON_INSTALL_LAYOUT=deb
 
 %:
 	dh $@ --with python3
 
+# Debian builds its python3-lupa with LuaJIT, and configs need Lua 5.4.
+# The check is skipped because lupa asks for Cython, which its source archive does not need.
 override_dh_auto_build:
+	rm -rf lupa-2.9/third-party/lua51 lupa-2.9/third-party/lua52 lupa-2.9/third-party/lua53 \
+		lupa-2.9/third-party/lua55 lupa-2.9/third-party/luajit20 lupa-2.9/third-party/luajit21
+	LUPA_USE_BUNDLE=true python3 -m build --wheel --no-isolation --skip-dependency-check --outdir dist lupa-2.9
 	python3 -m build --wheel --no-isolation --outdir dist vendor/axidev-io-python
 	python3 -m build --wheel --no-isolation --outdir dist .
 
 override_dh_auto_install:
+	python3 -m installer --destdir=debian/axidev-osk dist/lupa-*.whl
+	# The wheel also carries the sources the module was built from.
+	find debian/axidev-osk -path "*/lupa/*" \( -name "*.c" -o -name "*.pyx" \) -delete
 	python3 -m installer --destdir=debian/axidev-osk dist/axidev_io-*.whl
 	python3 -m installer --destdir=debian/axidev-osk dist/axidev_osk-*.whl
 	install -Dm0644 packaging/linux/resources/70-axidev-io-uinput.rules \

@@ -1,12 +1,84 @@
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
+
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WINDOWS_PACKAGING = REPO_ROOT / "packaging" / "windows"
+
+
+# Runs one function of the installer's administrator script, without the rest of the script.
+PROTECT = """
+$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:ADMIN_SCRIPT, [ref]$null, [ref]$null)
+$function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Protect-MachineConfiguration' }, $true)
+Invoke-Expression $function.Extent.Text
+Protect-MachineConfiguration
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows file permissions")
+class TestMachineConfiguration:
+    def _protect(self, program_data: Path) -> subprocess.CompletedProcess[str]:
+        # A module path inherited from PowerShell 7 would keep Windows PowerShell from loading its own modules.
+        env = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
+        env |= {"ProgramData": str(program_data), "ADMIN_SCRIPT": str(WINDOWS_PACKAGING / "development-admin.ps1")}
+        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", PROTECT]
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+
+    def test_only_administrators_may_write_the_shared_config(self, tmp_path: Path) -> None:
+        for _ in range(2):
+            result = self._protect(tmp_path)
+            assert result.returncode == 0, result.stderr
+
+        listing = subprocess.run(["icacls", str(tmp_path / "axidev-osk")], capture_output=True, text=True).stdout
+        rights = [line.rsplit(":", 1)[1] for line in listing.splitlines() if ":(" in line]
+        assert sorted(rights) == ["(OI)(CI)(F)", "(OI)(CI)(F)", "(OI)(CI)(RX)"], listing
+
+    def test_a_config_someone_else_put_there_stops_the_install(self, tmp_path: Path) -> None:
+        planted = tmp_path / "axidev-osk" / "config.lua"
+        planted.parent.mkdir()
+        planted.write_text("return {}", encoding="utf-8")
+        # The users group.
+        subprocess.run(["icacls", str(planted), "/setowner", "*S-1-5-32-545"], check=True, capture_output=True)
+
+        result = self._protect(tmp_path)
+
+        assert result.returncode != 0
+        assert "does not belong to the administrators" in " ".join(result.stderr.split())
+
+    def test_rights_given_before_the_install_are_taken_back(self, tmp_path: Path) -> None:
+        config = tmp_path / "axidev-osk" / "config.lua"
+        config.parent.mkdir()
+        config.write_text("return {}", encoding="utf-8")
+        for path in (config.parent, config):
+            subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:F"], check=True, capture_output=True)
+            subprocess.run(["icacls", str(path), "/setowner", "*S-1-5-32-544"], check=True, capture_output=True)
+
+        result = self._protect(tmp_path)
+
+        assert result.returncode == 0, result.stderr
+        for path, expected in ((config.parent, ["(OI)(CI)(F)", "(OI)(CI)(F)", "(OI)(CI)(RX)"]), (config, ["(I)(F)", "(I)(F)", "(I)(RX)"])):
+            listing = subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
+            assert sorted(line.rsplit(":", 1)[1].strip() for line in listing.splitlines() if ":(" in line) == expected, listing
+
+    def test_a_link_in_place_of_the_folder_stops_the_install(self, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "axidev-osk"), str(elsewhere)], check=True, capture_output=True)
+
+        result = self._protect(tmp_path)
+
+        assert result.returncode != 0
+        assert "is a link" in " ".join(result.stderr.split())
 
 
 class TestWindowsPackaging:

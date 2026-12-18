@@ -10,6 +10,14 @@ Files: vendor/axidev-io-python/*
 Copyright: 2025 Zied Yousfi
 License: MIT
 
+Files: lupa-2.9/*
+Copyright: 2010-2026 Stefan Behnel and the lupa authors
+License: MIT
+
+Files: lupa-2.9/third-party/lua54/*
+Copyright: 1994-2026 Lua.org, PUC-Rio
+License: MIT
+
 License: GPL-3.0-only
  This package is licensed under the GNU General Public License version 3.
  .

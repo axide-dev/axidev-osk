@@ -17,11 +17,10 @@ from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.config.models import DwellClickConfig, PointerLocatorConfig
 from axidev_osk.messages import RuntimeEvent
 from axidev_osk.nodes import BUTTON_PRESSED, BUTTON_RELEASED
-from axidev_osk.python_defaults.default_profile import KEYBOARD_OPACITY, build_default_config
-from axidev_osk.python_defaults.axidev_osk.std.windows import GHOST_OPACITY
 from axidev_osk.runtime.app_messages import window_close_requested
 from axidev_osk.runtime.engine_messages import input_key, keyboard_status_changed, window_state_changed
 from axidev_osk.runtime.profile_runtime import state_set
+from lua_modules import build_default_config, default_profile, windows
 from support import (
     RecordingBackend,
     build_window,
@@ -32,6 +31,9 @@ from support import (
     start_test_profile,
     wait_until,
 )
+
+KEYBOARD_OPACITY = default_profile.KEYBOARD_OPACITY
+GHOST_OPACITY = windows.GHOST_OPACITY
 
 _MODIFIERS = {"LFSH", "RTSH", "LCTL", "RCTL", "LWIN", "RWIN", "LALT", "RALT"}
 _PROMPTS = ("quit-prompt", "permission-prompt", "permission-logout", "permission-terminal-opened", "permission-no-terminal")
