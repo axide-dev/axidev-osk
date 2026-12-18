@@ -4,7 +4,8 @@ Every value lives in a declared variable. The engine declares what it
 observes, the root config declares what every profile shares, and the active
 profile declares its own. The tree stores values and checks them against
 their declared type, but it never knows what any of them mean. Values live
-only in memory; nothing is saved to disk.
+only in memory; ``services/saved_state.py`` keeps the variables declared
+``saved`` on disk.
 """
 
 from __future__ import annotations

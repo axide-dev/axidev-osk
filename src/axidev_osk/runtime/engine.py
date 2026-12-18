@@ -7,12 +7,21 @@ from dataclasses import dataclass
 from ..attachments import AttachmentKindRegistry, register_builtin_attachments
 from ..config.profile import ConfigDecoder
 from ..function_registry import FunctionRegistry
+from ..messages import MessageResult
 from ..nodes import NodeBuilder, NodeKindRegistry, register_builtin_nodes
 from ..nodes.pointer import register_pointer_events
 from .app_messages import register_app_events
 from .dispatcher import Dispatcher
 from .engine_messages import KeyboardEffects, ProcessEffects, install_engine_handlers, register_engine_events
-from .profile_runtime import BindingTracker, ProfileRuntime, register_profile_events
+from .profile_runtime import (
+    STATE_SAVE,
+    BindingTracker,
+    ProfileRuntime,
+    SavedStateEffects,
+    StateSaveArguments,
+    decode_state_save,
+    register_profile_events,
+)
 from .state import StateTree
 from .timers import Timers
 
@@ -46,6 +55,7 @@ def build_engine(
     *,
     keyboard: KeyboardEffects,
     processes: ProcessEffects,
+    saved_state: SavedStateEffects | None = None,
 ) -> Engine:
     """Register every built-in event on ``dispatcher`` and return the engine pieces.
 
@@ -53,7 +63,13 @@ def build_engine(
     tests alike. Observation handlers are installed here, before any profile
     starts, so they record state before profile callbacks for the same event
     run. The application registers the actions that need objects it owns.
+    Without ``saved_state``, variables declared ``saved`` live only in memory.
     """
+
+    def save(arguments: StateSaveArguments) -> MessageResult:
+        if saved_state is not None:
+            saved_state.save(arguments.profile, arguments.path, arguments.value)
+        return []
 
     register_profile_events(dispatcher)
     register_engine_events(dispatcher)
@@ -62,6 +78,7 @@ def build_engine(
     functions = FunctionRegistry()
     profile = ProfileRuntime(dispatcher, functions, StateTree())
     install_engine_handlers(dispatcher, profile_runtime=profile, keyboard=keyboard, processes=processes)
+    dispatcher.register_action(STATE_SAVE, decode_state_save, save)
     timers = Timers(dispatcher)
     timers.register()
     profile.when_stopped(timers.cancel_all)

@@ -72,7 +72,7 @@ def _key_node(spot: tuple[int, int, float, str], cell: dict[str, int]) -> axidev
         return windows.ghost_button(KEYBOARD, {"id": "ghost", **placement})
     if what == "dwell":
         return _dwell_button(placement)
-    return keys.at(what, layouts.LAYOUTS, _setting("layout"), placement)
+    return keys.at(what, layouts.LAYOUTS, _layout, placement)
 
 
 # Settings every profile shares, so they survive a profile switch.
@@ -91,15 +91,22 @@ DWELL_SETTINGS: dict[str, tuple[str, Any]] = {
 }
 SHARED_STATE = {
     "settings": {
-        "layout": axidev_osk.var("string", "us"),
-        "opacity": axidev_osk.var("number", KEYBOARD_OPACITY),
-        "dwell": {name: axidev_osk.var(var_type, default) for name, (var_type, default) in DWELL_SETTINGS.items()},
+        "layout": axidev_osk.var("string", "us", saved=True),
+        "opacity": axidev_osk.var("number", KEYBOARD_OPACITY, saved=True),
+        "dwell": {name: axidev_osk.var(var_type, default, saved=True) for name, (var_type, default) in DWELL_SETTINGS.items()},
     }
 }
 
 
 def _setting(*path: str) -> axidev_osk.Binding:
     return lambda state: axidev_osk.read(state, ["settings", *path])
+
+
+def _layout(state: Any) -> str:
+    """The chosen layout, or US when the saved name is one this keyboard no longer has."""
+
+    name = state.settings.layout
+    return name if name in layouts.LAYOUTS else "us"
 
 
 def _dwell_button(placement: axidev_osk.Map) -> axidev_osk.Map:
@@ -172,7 +179,7 @@ def _layout_dropdown(window: str, group: str) -> tuple[axidev_osk.Map, axidev_os
     return controls.dropdown(
         f"{window}:layout-menu",
         [(name, name.upper()) for name in layouts.LAYOUTS],
-        value=_setting("layout"),
+        value=_layout,
         on_select=lambda ctx, name: [axidev_osk.state.set("settings.layout", name)],
         label="Layout",
         group=group,
@@ -469,7 +476,7 @@ def _wheel() -> axidev_osk.Map:
         "wheel",
         wheel.TKL,
         layouts.LAYOUTS,
-        _setting("layout"),
+        _layout,
         {"min_width": 260, "min_height": 260},
         inner=0.34,
         spacing=GRID_GAP_PX,
@@ -579,6 +586,7 @@ def build_default_config() -> axidev_osk.Map:
 
     return axidev_osk.config(
         active_profile="default",
+        save_profile=True,
         state=SHARED_STATE,
         profiles={name: build() for name, _caption, build in PROFILES},
     )
