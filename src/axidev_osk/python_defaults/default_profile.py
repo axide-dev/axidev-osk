@@ -234,16 +234,21 @@ def _theme_dropdown(window: str, group: str) -> tuple[axidev_osk.Map, axidev_osk
     )
 
 
-def _dwell_menu(window: str, group: str) -> tuple[axidev_osk.Map, axidev_osk.Map]:
+def _dwell_menu(window: str, group: str, columns: int) -> tuple[axidev_osk.Map, axidev_osk.Map]:
+    # An empty column between two columns of steppers keeps each caption with its own buttons.
+    last = 2 * columns - 2
     items: list[axidev_osk.Map] = [
         controls.checkbox(
             f"{window}:dwell-enabled",
             "Dwell enabled",
             "settings.dwell.enabled",
-            {"cell": {"row": 0, "column": 0}},
-        )
+            {"cell": {"row": 0, "column": 0, "column_span": last + 1}},
+        ),
+        controls.separator(f"{window}:dwell-separator", cell={"row": 1, "column": 0, "column_span": last + 1}),
     ]
-    for index, (name, caption, minimum, maximum, step, unit) in enumerate(DWELL_STEPPERS, start=1):
+    if columns > 1:
+        items.append(axidev_osk.spacer(id=f"{window}:dwell-gap", min_width=16, cell={"row": 2, "column": 1}))
+    for index, (name, caption, minimum, maximum, step, unit) in enumerate(DWELL_STEPPERS):
         items.append(
             controls.stepper(
                 f"{window}:dwell-{name}",
@@ -253,29 +258,31 @@ def _dwell_menu(window: str, group: str) -> tuple[axidev_osk.Map, axidev_osk.Map
                 step=step,
                 label=caption,
                 format=_with_unit(unit),
-                opts={"cell": {"row": index // 2, "column": index % 2}},
+                opts={"cell": {"row": 2 + index // columns, "column": 2 * (index % columns)}},
             )
         )
-    # The panel is a two-column grid rather than the default column of controls.
     return controls.menu(
         f"{window}:dwell-menu",
         "Dwell settings",
         items,
         group=group,
         panel=axidev_osk.grid,
-        panel_opts={"spacing": 6},
+        panel_opts={"spacing": 6, "column_stretch": [1, 0, 1][: last + 1]},
     )
 
 
-def settings_strip(window: str) -> axidev_osk.Map:
-    """The collapsed settings strip every window carries: profile, layout, theme, keyboard opacity, and dwell settings."""
+def settings_strip(window: str, *, wide: bool) -> axidev_osk.Map:
+    """The collapsed settings strip every window carries: profile, layout, theme, keyboard opacity, and dwell settings.
+
+    A ``wide`` window has room for them in one row; the others stack them.
+    """
 
     strip_id = f"{window}:strip"
     group = controls.strip_group(strip_id)
     profile_button, profile_panel = _profile_dropdown(window, group)
     layout_button, layout_panel = _layout_dropdown(window, group)
     theme_button, theme_panel = _theme_dropdown(window, group)
-    dwell_button, dwell_panel = _dwell_menu(window, group)
+    dwell_button, dwell_panel = _dwell_menu(window, group, columns=2 if wide else 1)
     return controls.strip(
         strip_id,
         [
@@ -294,7 +301,13 @@ def settings_strip(window: str) -> axidev_osk.Map:
             dwell_button,
         ],
         panels=[profile_panel, layout_panel, theme_panel, dwell_panel],
-        opts={"margins": [10, 0, 10, 2], "style": themes.STRIP_STYLE},
+        title="Settings",
+        direction="horizontal" if wide else "vertical",
+        opts={
+            # Closed, the strip's own button leaves room above the window's edge.
+            "margins": lambda state: [10, 0, 10, 10 if controls.menu_open(state, strip_id) else 2],
+            "style": themes.STRIP_STYLE,
+        },
     )
 
 
@@ -310,15 +323,18 @@ def _status_label() -> axidev_osk.Map:
     )
 
 
-def _with_settings(windows: list[axidev_osk.Map]) -> list[axidev_osk.Map]:
-    """Give every window the settings strip, which takes the place of its content's bottom margin."""
+def _with_settings(windows: list[axidev_osk.Map], wide: str | None = None) -> list[axidev_osk.Map]:
+    """Give every window the settings strip, which takes the place of its content's bottom margin.
+
+    ``wide`` names the window with room for the settings in one row.
+    """
 
     framed = []
     for window in windows:
         content = window["content"]
         left, top, right, _bottom = content.get("margins", [0, 0, 0, 0])
         window = axidev_osk.merge(window, {"content": axidev_osk.merge(content, {"margins": [left, top, right, 0]})})
-        framed.append(controls.with_strip(window, settings_strip(window["id"])))
+        framed.append(controls.with_strip(window, settings_strip(window["id"], wide=window["id"] == wide)))
     return framed
 
 
@@ -617,7 +633,7 @@ def keyboard_profile() -> axidev_osk.Map:
     return axidev_osk.profile(
         state=std.with_state(),
         theme=themes.look(_theme),
-        windows=_with_settings([keyboard_window(), *prompt_windows(), failures.notice_window(PROMPT_OPTS)]),
+        windows=_with_settings([keyboard_window(), *prompt_windows(), failures.notice_window(PROMPT_OPTS)], wide=KEYBOARD),
         attachments=_keyboard_attachments(),
         on=_keyboard_handlers(_key_nodes()),
     )

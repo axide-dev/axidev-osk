@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QCursor, QPaintEvent, QPainter, QRadialGradien
 from PySide6.QtWidgets import QWidget
 
 from ..config.models import PointerLocatorConfig
-from ..widget_properties import COMPONENT_ID, COMPONENT_TYPE, LOCATOR_COLOR, POINTER_LOCATOR_ENABLED
+from ..widget_properties import COMPONENT_ID, COMPONENT_TYPE, LOCATOR_COLOR
 from ..windows.surface import RootSurface
 
 _GRADIENT_SEGMENTS = 32
@@ -24,7 +24,6 @@ _GRADIENT_SEGMENTS = 32
 def install_pointer_locator(host: RootSurface, settings: PointerLocatorConfig) -> "PointerLocator":
     """Install pointer feedback behind a root surface's content."""
 
-    host.setProperty(POINTER_LOCATOR_ENABLED, True)
     locator = PointerLocator(settings, host)
     host.install_background_component(locator)
     return locator

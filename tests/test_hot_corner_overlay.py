@@ -47,6 +47,9 @@ class FakeWindow:
         self._minimum_size = QSize(0, 0)
         self._maximum_size = QSize(16777215, 16777215)
 
+    def pos(self) -> QPoint:
+        return QPoint(self._x, self._y)
+
     def setFocusPolicy(self, policy: Qt.FocusPolicy) -> None:
         self.focus_policies.append(policy)
 
@@ -295,6 +298,37 @@ class TestOverlayWindowController:
             controller.restore_position(2000, 590)
 
         assert controller._layer_shell_margins == QMargins(700, 0, 0, 0)
+
+    def test_a_resize_keeps_the_top_left_corner_and_returns_to_it_once_there_is_room(
+        self, subtests: pytest.Subtests
+    ) -> None:
+        for backend in (OverlayBackend.WAYLAND_LAYER_SHELL, OverlayBackend.X11_UTILITY):
+            with subtests.test(backend=backend):
+                window = FakeWindow()
+                with patch.object(AlwaysOnTopWindowController, "_detect_backend", return_value=backend):
+                    controller = AlwaysOnTopWindowController(window)
+
+                def resize(height: int) -> tuple[int, int]:
+                    corner = controller.position()
+                    window.resize(100, height)
+                    controller.keep_corner(*corner)
+                    return controller.position()
+
+                with (
+                    patch.object(controller, "_current_screen_geometry", return_value=QRect(0, 0, 800, 600)),
+                    patch("axidev_osk.windows.overlay.always_on_top.apply_wayland_layer_shell", return_value=True),
+                    patch("axidev_osk.windows.overlay.always_on_top.update_wayland_layer_shell_margins", return_value=True),
+                ):
+                    controller.restore_position(50, 400)
+                    assert resize(200) == (50, 400)
+                    assert resize(60) == (50, 400)
+                    # 100 pixels too tall for the room below, so it moves up, then back down.
+                    assert resize(300) == (50, 300)
+                    assert resize(60) == (50, 400)
+                    # A window dragged while it was displaced stays where it was dragged.
+                    assert resize(300) == (50, 300)
+                    controller.move_by(0, -100)
+                    assert resize(60) == (50, 200)
 
     def test_a_floating_drag_against_the_edge_moves_the_window_once(self) -> None:
         window = FakeWindow()

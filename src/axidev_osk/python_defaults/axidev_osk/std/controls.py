@@ -150,19 +150,21 @@ def menu(
     label: Any,
     children: Sequence[axidev_osk.Map],
     *,
+    title: Any = None,
     group: str | None = None,
     panel: Callable[..., axidev_osk.Map] = axidev_osk.box,
     opts: Mapping[str, Any] | None = None,
     panel_opts: Mapping[str, Any] | None = None,
 ) -> tuple[axidev_osk.Map, axidev_osk.Map]:
-    """Return a button that opens and closes the menu, and the panel it shows.
+    """Return a button that opens and closes the menu, and the panel it shows: a title over ``children``.
 
     The profile places both, usually the button in a strip and the panel in
     that strip's panels. Opening the menu closes the other menus of ``group``.
-    ``panel`` is the node builder that makes the panel, such as
-    ``axidev_osk.box`` (the default), ``axidev_osk.grid``, or
-    ``axidev_osk.scroll``. ``opts`` replaces fields of the button and
-    ``panel_opts`` fields of the panel.
+    ``title`` is ``label`` by default. ``panel`` is the node builder that holds
+    ``children``, such as ``axidev_osk.box`` (the default), ``axidev_osk.grid``,
+    or ``axidev_osk.scroll``. ``opts`` replaces fields of the button and
+    ``panel_opts`` fields of the node that holds ``children``. The style
+    classes are ``menuPanel`` and ``menuTitle``.
     """
 
     button_defaults = {
@@ -171,14 +173,26 @@ def menu(
         "style": lit(latched=lambda state: menu_open(state, id, group)),
         "on_release": lambda ctx, event: toggle_menu(ctx.state, id, group),
     }
-    panel_defaults = {
-        "id": f"{id}:panel",
-        "visible": lambda state: menu_open(state, id, group),
-        "spacing": 4,
-        "children": list(children),
-        "style": {"classes": ["menuPanel"]},
-    }
-    return axidev_osk.button(**axidev_osk.merge(button_defaults, opts)), panel(**axidev_osk.merge(panel_defaults, panel_opts))
+    items_defaults = {"id": f"{id}:items", "spacing": 4, "children": list(children)}
+    framed = axidev_osk.box(
+        id=f"{id}:panel",
+        visible=lambda state: menu_open(state, id, group),
+        margins=[10, 8, 10, 10],
+        spacing=6,
+        children=[
+            axidev_osk.label(id=f"{id}:title", text=label if title is None else title, style={"classes": ["menuTitle"]}),
+            panel(**axidev_osk.merge(items_defaults, panel_opts)),
+        ],
+        style={"classes": ["menuPanel"]},
+    )
+    return axidev_osk.button(**axidev_osk.merge(button_defaults, opts)), framed
+
+
+def separator(id: str, **fields: Any) -> axidev_osk.Map:  # noqa: A002
+    """A thin line between two groups of controls; its style class is ``separator``."""
+
+    defaults = {"id": id, "text": "", "min_height": 1, "max_height": 1, "style": {"classes": ["separator"]}}
+    return axidev_osk.label(**axidev_osk.merge(defaults, fields))
 
 
 def dropdown(
@@ -196,7 +210,7 @@ def dropdown(
     """A menu listing ``choices`` as ``(value, text)`` pairs; picking one runs ``on_select`` and closes it.
 
     ``value`` is a binding naming the current choice, which the button shows
-    and the panel lights. The panel is an ``axidev_osk.scroll`` holding one
+    and the panel lights; a choice's style class is ``menuChoice``. The list is an ``axidev_osk.scroll`` holding one
     choice per row, which scrolls once it is ``LIST_MAX_HEIGHT`` pixels tall;
     ``panel_opts`` may set another ``max_height`` or ``direction``.
 
@@ -234,16 +248,17 @@ def dropdown(
             id=f"{id}:choice:{index}",
             label=lambda state: (choice(state, index) or ("", ""))[1],
             visible=lambda state: choice(state, index) is not None,
-            style=lit(latched=is_current),
+            style={"classes": ["menuChoice"], **lit(latched=is_current)},
             on_release=on_release,
         )
 
     items = [row(index) for index in range(rows)]
-    list_opts = {"max_height": LIST_MAX_HEIGHT}
+    list_opts = {"max_height": LIST_MAX_HEIGHT, "spacing": 2}
     return menu(
         id,
         button_label,
         items,
+        title=label or button_label,
         group=group,
         panel=axidev_osk.scroll,
         opts=opts,
@@ -255,17 +270,22 @@ def strip(
     id: str,  # noqa: A002
     children: Sequence[axidev_osk.Map],
     *,
+    title: Any = "",
     panels: Sequence[axidev_osk.Map] = (),
+    direction: str = "horizontal",
     opts: Mapping[str, Any] | None = None,
     toggle_opts: Mapping[str, Any] | None = None,
 ) -> axidev_osk.Map:
-    """A bottom row holding a ``⋯`` button that shows ``children`` beside it and ``panels`` above it.
+    """A bottom row holding a ``⋯`` button that shows ``children`` below it, and ``panels`` below them.
 
     Closed, the strip is only that button: wide and easy to hit, but one short
-    row tall. Menus among ``children`` take ``group=strip_group(id)`` and put
-    their panels in ``panels``. Closing the strip closes them too. ``opts``
-    replaces fields of the strip's outer box and ``toggle_opts`` fields of the
-    ``⋯`` button, whose style name is ``stripToggle``.
+    row tall. Open, ``title`` shows beside the button and ``children`` follow a
+    ``separator`` in a row, or in a column with a ``vertical`` ``direction``.
+    Everything opens below what is already shown, so the pointer stays on the
+    button it pressed. Menus among ``children`` take ``group=strip_group(id)``
+    and put their panels in ``panels``. Closing the strip closes them too.
+    ``opts`` replaces fields of the strip's outer box and ``toggle_opts``
+    fields of the ``⋯`` button, whose style name is ``stripToggle``.
     """
 
     def is_open(state: Any) -> bool:
@@ -277,40 +297,43 @@ def strip(
             return [*close_menu(id), axidev_osk.state.set(["std", "menus", strip_group(id)], None)]
         return open_menu(id)
 
+    button = axidev_osk.button(
+        **axidev_osk.merge(
+            {
+                "id": f"{id}:toggle",
+                "label": "⋯",
+                "on_release": toggle,
+                "min_width": 64,
+                "max_width": 64,
+                "min_height": 24,
+                "max_height": 24,
+                "style": {"object_name": "stripToggle", **lit(latched=is_open)},
+            },
+            toggle_opts,
+        )
+    )
     defaults = {
         "id": id,
         "spacing": 4,
         "children": [
-            axidev_osk.box(id=f"{id}:panels", visible=is_open, spacing=4, children=list(panels)),
             axidev_osk.box(
                 id=f"{id}:row",
                 direction="horizontal",
                 spacing=6,
                 children=[
-                    axidev_osk.box(
-                        id=f"{id}:controls",
-                        direction="horizontal",
-                        spacing=6,
-                        visible=is_open,
-                        stretch=1,
-                        children=list(children),
-                    ),
-                    axidev_osk.spacer(id=f"{id}:gap", visible=lambda state: not is_open(state), stretch=1),
-                    axidev_osk.button(
-                        **axidev_osk.merge(
-                            {
-                                "id": f"{id}:toggle",
-                                "label": "⋯",
-                                "on_release": toggle,
-                                "min_width": 64,
-                                "max_width": 64,
-                                "min_height": 24,
-                                "max_height": 24,
-                                "style": {"object_name": "stripToggle", **lit(latched=is_open)},
-                            },
-                            toggle_opts,
-                        )
-                    ),
+                    axidev_osk.label(id=f"{id}:title", text=title, visible=is_open, style={"classes": ["menuTitle"]}),
+                    axidev_osk.spacer(id=f"{id}:gap", stretch=1),
+                    button,
+                ],
+            ),
+            axidev_osk.box(
+                id=f"{id}:open",
+                visible=is_open,
+                spacing=8,
+                children=[
+                    separator(f"{id}:separator"),
+                    axidev_osk.box(id=f"{id}:controls", direction=direction, spacing=6, children=list(children)),
+                    *panels,
                 ],
             ),
         ],

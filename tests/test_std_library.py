@@ -508,17 +508,17 @@ class TestControl:
         group = controls.strip_group("s")
         more, more_panel = controls.menu("more", "More", [axidev_osk.label(id="more:text", text="hi")], group=group)
         harness = StdHarness(request, [controls.strip("s", [more], panels=[more_panel])])
-        controls_row, panel = harness.widget("s:controls"), harness.widget("more:panel")
-        assert controls_row.isHidden()
+        opened, panel = harness.widget("s:open"), harness.widget("more:panel")
+        assert opened.isHidden()
 
         harness.tap("s:toggle")
-        assert not controls_row.isHidden()
+        assert not opened.isHidden()
         harness.tap("more")
         assert not panel.isHidden()
-        assert not controls_row.isHidden()
+        assert not opened.isHidden()
 
         harness.tap("s:toggle")
-        assert controls_row.isHidden()
+        assert opened.isHidden()
         harness.tap("s:toggle")
         assert panel.isHidden()
 

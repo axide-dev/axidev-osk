@@ -348,7 +348,37 @@ QWidget#settingsStrip QLabel {
     color: ${muted};
     font-size: 11px;
 }
-QWidget#settingsStrip QScrollArea {
+QWidget#settingsStrip QLabel[classes~="menuTitle"] {
+    color: ${text};
+    font-weight: 700;
+}
+QWidget#settingsStrip QLabel[classes~="separator"] {
+    background: ${border};
+}
+QWidget#settingsStrip QWidget[classes~="menuPanel"] {
+    background: rgba(${veil_rgb}, 12);
+    border: 1px solid ${border};
+    border-radius: 8px;
+}
+QWidget#settingsStrip QPushButton[classes~="menuChoice"] {
+    background: transparent;
+    border: none;
+    border-left: 3px solid transparent;
+    border-radius: 3px;
+    padding: 2px 8px;
+    text-align: left;
+}
+QWidget#settingsStrip QPushButton[classes~="menuChoice"]:hover {
+    background: rgba(${veil_rgb}, 24);
+}
+QWidget#settingsStrip QPushButton[classes~="menuChoice"][latched="true"] {
+    background: rgba(${accent_rgb}, 48);
+    border-left-color: ${accent};
+    font-weight: 700;
+}
+QWidget#settingsStrip QScrollArea,
+QWidget#settingsStrip QScrollArea > QWidget,
+QWidget#settingsStrip QScrollArea > QWidget > QWidget {
     background: transparent;
 }
 QWidget#settingsStrip QScrollBar:vertical {

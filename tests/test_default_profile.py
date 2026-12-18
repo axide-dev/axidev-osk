@@ -250,9 +250,9 @@ class TestBehaviorParity:
     def test_settings_strip_drives_opacity_and_the_dwell_attachment(self) -> None:
         harness = self.harness
 
-        assert harness.nodes["keyboard:strip:controls"].isHidden()
+        assert harness.nodes["keyboard:strip:open"].isHidden()
         harness.tap("keyboard:strip:toggle")
-        assert not harness.nodes["keyboard:strip:controls"].isHidden()
+        assert not harness.nodes["keyboard:strip:open"].isHidden()
 
         harness.tap("keyboard:opacity:down")
         assert harness.window.windowOpacity() == pytest.approx(KEYBOARD_OPACITY - 0.05, abs=0.005)

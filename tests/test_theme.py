@@ -4,7 +4,7 @@ import weakref
 from collections.abc import Iterator
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QPoint, QEvent
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -201,7 +201,7 @@ class TestTheme:
 class KeyboardLook:
     """The bundled keyboard, following the look chosen in its settings as the app does."""
 
-    def __init__(self, request: pytest.FixtureRequest, app: QApplication, profile: str = "default") -> None:
+    def __init__(self, request: pytest.FixtureRequest, app: QApplication, profile: str = "default", look: str = "axidev") -> None:
         self.engine = make_test_engine(RecordingBackend())
         self.theme = AppTheme(app)
         system = self.theme.system
@@ -212,7 +212,16 @@ class KeyboardLook:
             config.theme.decode, "theme", lambda values, _previous: self.theme.apply(values), fallback=config.theme.initial
         )
         request.addfinalizer(unbind)
-        self.window = build_window(request, config.window("keyboard"), self.engine, overlay=FakeOverlay(uses_custom_chrome=True))
+        self.send(state_set("settings.theme", look))
+        attachments = AttachmentRuntime(self.engine.bindings, self.engine.attachments, window_lookup=lambda _id: None)
+        attachments.start(config)
+        self.window = build_window(
+            request,
+            config.window("keyboard"),
+            self.engine,
+            attachments=attachments.for_window("keyboard"),
+            overlay=FakeOverlay(uses_custom_chrome=True),
+        )
 
     def choose(self, look: str) -> None:
         self.send(state_set("settings.theme", look))
@@ -245,6 +254,64 @@ class TestLooks:
                 assert abs(hint.width() - size.width()) <= 2
                 assert abs(hint.height() - size.height()) <= 2
                 assert sum(abs(a - b) for a, b in zip(idle.getRgb(), pressed.getRgb())) > 60
+
+    def test_a_key_looks_the_same_before_and_after_it_is_typed(
+        self, request: pytest.FixtureRequest, app: QApplication, subtests: pytest.Subtests
+    ) -> None:
+        for look in ("axidev", "system", "Fusion"):
+            with subtests.test(look):
+                keyboard = KeyboardLook(request, app, look=look)
+                keyboard.window.show()
+                app.processEvents()
+                # Seen through the keys, as the pointer's glow is.
+                surface = keyboard.window.centralWidget()
+                backdrop = QWidget(surface)
+                backdrop.setGeometry(surface.rect())
+                backdrop.setStyleSheet("background: #00ff00;")
+                backdrop.lower()
+                backdrop.show()
+                key = find_node(keyboard.window, "key:AC01")
+                corner = key.mapTo(keyboard.window, QPoint())
+
+                def face() -> QColor:
+                    image = keyboard.window.grab().toImage()
+                    return image.pixelColor(corner.x() + key.width() // 2, corner.y() + 5)
+
+                fresh = face()
+                keyboard.send(input_key("A", "a", (), True))
+                keyboard.send(input_key("A", "a", (), False))
+
+                assert face() == fresh
+
+    def test_opening_the_settings_leaves_the_button_and_the_keys_in_place(
+        self, request: pytest.FixtureRequest, app: QApplication, subtests: pytest.Subtests
+    ) -> None:
+        for profile in ("default", "wheel"):
+            with subtests.test(profile):
+                keyboard = KeyboardLook(request, app, profile)
+                keyboard.window.show()
+                toggle = find_node(keyboard.window, "keyboard:strip:toggle")
+                theme = find_node(keyboard.window, "keyboard:theme-menu")
+
+                def place(node: QWidget) -> QPoint:
+                    return node.mapTo(keyboard.window, QPoint())
+
+                def tap(node: str) -> None:
+                    keyboard.send(RuntimeEvent("button.released", {"node": node, "button": "left"}))
+                    # The window settles over a few rounds of events.
+                    for _ in range(10):
+                        app.processEvents()
+
+                closed = place(toggle)
+                tap("keyboard:strip:toggle")
+                assert place(toggle) == closed
+                row = place(theme)
+                height = keyboard.window.height()
+                for menu in ("theme", "dwell", "profile"):
+                    tap(f"keyboard:{menu}-menu")
+                    assert place(toggle) == closed
+                    assert place(theme) == row
+                    assert keyboard.window.height() > height
 
     def test_a_chosen_style_that_is_gone_gives_the_keyboard_its_own_look(
         self, request: pytest.FixtureRequest, app: QApplication
