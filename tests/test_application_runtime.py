@@ -602,7 +602,13 @@ class TestProfileSwitch:
         self.backend = RecordingBackend()
         services = ServiceRegistry()
         services.register("keyboard", KeyboardService(self.backend), autostart=False)
-        runtime = ApplicationRuntime(qt_app(), root_config=root, services=services, show_startup_windows=show_startup_windows)
+        runtime = ApplicationRuntime(
+            qt_app(),
+            root_config=root,
+            services=services,
+            show_startup_windows=show_startup_windows,
+            context=["login", "theme=dark"],
+        )
         _start(request, runtime)
         request.addfinalizer(runtime._window_manager.close_all)
         return runtime
@@ -623,7 +629,7 @@ class TestProfileSwitch:
 
         self._release(runtime, "a:go")
 
-        assert self._state(runtime, "app") == {"profile": "b", "profiles": ["a", "b"]}
+        assert self._state(runtime, "app") == {"profile": "b", "profiles": ["a", "b"], "context": ["login", "theme=dark"]}
         assert self._state(runtime, "count") == 0
         assert self._state(runtime, "kept") == 7
         new_window = runtime._window_manager.get("pad")

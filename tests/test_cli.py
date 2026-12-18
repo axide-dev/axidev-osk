@@ -39,6 +39,20 @@ class TestEntryPoint:
         assert result == 9
         app_main.assert_called_once_with()
 
+    @pytest.mark.parametrize(
+        ("arguments", "context"),
+        [
+            (["--context", "tablet,theme=dark"], "tablet,theme=dark"),
+            (["internal", "plasma-login-worker"], "login"),
+            (["internal", "plasma-lock-worker"], "lock"),
+        ],
+    )
+    def test_the_launch_gives_the_app_its_context(self, arguments: list[str], context: str) -> None:
+        with patch("axidev_osk.app.main", return_value=0) as app_main:
+            __main__.main(arguments)
+
+        assert app_main.call_args.kwargs["context"] == context
+
 
 class TestParser:
     def test_linux_command_dispatches_with_original_arguments(self) -> None:

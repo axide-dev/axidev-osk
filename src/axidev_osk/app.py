@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
 from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
@@ -23,6 +24,9 @@ from .windows.overlay import OverlayBackend, prepare_always_on_top_window_enviro
 
 
 _logger = logging.getLogger(__name__)
+
+
+CONTEXT_ENV = "AXIDEV_OSK_CONTEXT"
 
 
 class ApplicationMode(Enum):
@@ -80,11 +84,22 @@ def _input_panel_services(
     return services
 
 
-def main(*, mode: ApplicationMode = ApplicationMode.DESKTOP) -> int:
+def launch_context(argument: str) -> list[str]:
+    """The comma-separated entries of the context variable, then those of ``argument``.
+
+    The variable is removed, so the programs the keyboard starts do not inherit it.
+    """
+
+    entries = f"{os.environ.pop(CONTEXT_ENV, '')},{argument}".split(",")
+    return [entry.strip() for entry in entries if entry.strip()]
+
+
+def main(*, mode: ApplicationMode = ApplicationMode.DESKTOP, context: str = "") -> int:
     """Run the Axidev OSK Qt application.
 
     Args:
         mode: Explicit desktop or Plasma integration role.
+        context: Comma-separated entries that tell the profile where and how it runs.
 
     Returns:
         QApplication exit code.
@@ -119,6 +134,7 @@ def main(*, mode: ApplicationMode = ApplicationMode.DESKTOP) -> int:
         show_startup_windows=not lock_lifecycle,
         saved_state=SavedStateService(saved_state_path(), parent=app),
         needs_panel=lock_lifecycle,
+        context=launch_context(context),
     )
     try:
         return runtime.start()

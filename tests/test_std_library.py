@@ -12,7 +12,7 @@ from axidev_osk.messages import DataMap, RuntimeEvent
 from axidev_osk.nodes import BUTTON_PRESSED, BUTTON_RELEASED
 from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.python_defaults.axidev_osk import std
-from axidev_osk.python_defaults.axidev_osk.std import controls, failures, keys, layouts, locator, prompts, wheel, windows
+from axidev_osk.python_defaults.axidev_osk.std import context, controls, failures, keys, layouts, locator, prompts, wheel, windows
 from axidev_osk.config.variables import decode_state
 from axidev_osk.runtime.dispatcher import ACTION_FAILED
 from axidev_osk.runtime.engine_messages import OBSERVED_VARIABLES, input_key, keyboard_reset, window_state_changed
@@ -815,3 +815,13 @@ class TestPrompt:
         assert answers == ["quit:no"]
         assert not profile.window("quit").show_on_start
         assert profile.window("quit").values.initial.minimum_size == (500, 200)
+
+
+class TestContext:
+    def test_reads_entries_and_values(self) -> None:
+        state = {"app": {"context": ["lock", "theme=light", "theme = a=b"]}}
+
+        assert context.has(state, "lock")
+        assert not context.has(state, "theme")
+        assert context.value(state, "theme") == "a=b"
+        assert context.value(state, "lock") is None

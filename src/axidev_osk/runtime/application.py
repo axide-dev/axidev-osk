@@ -9,7 +9,7 @@ root config.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from PySide6.QtCore import QTimer
@@ -81,6 +81,7 @@ class ApplicationRuntime:
         show_startup_windows: bool = True,
         saved_state: SavedStateService | None = None,
         needs_panel: bool = False,
+        context: Sequence[str] = (),
     ) -> None:
         """Create the runtime for one root config.
 
@@ -93,9 +94,11 @@ class ApplicationRuntime:
             saved_state: Where saved variables and the last profile are kept; ``None`` keeps nothing.
             needs_panel: Whether the app runs for the lock screen, which needs a profile with a
                 ``secure_input_panel``; a last profile without one is not started.
+            context: What the launch says about where and how the app runs, for profiles to read.
         """
 
         self._app = app
+        self._context = list(context)
         self._theme = AppTheme(app)
         self._theme.changed.connect(self._report_system_theme)
         self._show_startup_windows = show_startup_windows
@@ -230,7 +233,7 @@ class ApplicationRuntime:
         self._profile = profile
         engine = self.engine
         engine.profile.start(profile, self._saved_state.values(profile.id) if self._saved_state is not None else None)
-        for path, value in running_profile(list(self._root.profiles), profile.id).items():
+        for path, value in running_profile(list(self._root.profiles), profile.id, self._context).items():
             self._dispatcher.dispatch(*engine.profile.set_observed(path, value))
         theme = profile.theme
         self._unbind_theme = engine.bindings.bind(

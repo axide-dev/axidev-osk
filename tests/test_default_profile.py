@@ -293,6 +293,19 @@ class TestBehaviorParity:
 
         assert harness.actions == [("window.show", {"window": "keyboard"})]
 
+    @pytest.mark.parametrize(
+        ("context", "offered"),
+        [([], True), (["tablet"], True), (["login"], False), (["lock"], False), (["no-ghost"], False)],
+    )
+    def test_ghost_is_offered_only_where_a_ghosted_keyboard_can_come_back(
+        self, request: pytest.FixtureRequest, context: list[str], offered: bool
+    ) -> None:
+        harness = DefaultProfileHarness(request)
+
+        harness.emit(*harness.engine.profile.set_observed(("app", "context"), context))
+
+        assert harness.nodes["ghost"].isHidden() is not offered
+
     def test_second_launch_brings_a_ghosted_keyboard_back(self) -> None:
         harness = self.harness
         harness.emit(_keyboard_shown())
