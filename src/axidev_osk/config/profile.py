@@ -231,9 +231,13 @@ class FontConfig:
 
 @dataclass(frozen=True, slots=True)
 class ThemeConfig:
-    """A profile's look: Qt palette colors by role, the application font, and its stylesheet."""
+    """A profile's look: Qt style, palette colors by role, application font, and stylesheet.
+
+    A style, role, or font left out is the system's.
+    """
 
     qss: str = ""
+    style: str | None = None
     palette: Mapping[str, str] = field(default_factory=dict)
     font: FontConfig | None = None
 
@@ -509,7 +513,9 @@ def _decode_theme(reader: ConfigReader) -> ThemeConfig:
     palette = palette_reader.decode(_decode_palette) if palette_reader is not None else {}
     font_reader = reader.optional_child("font")
     font = font_reader.decode(_decode_font) if font_reader is not None else None
-    return ThemeConfig(qss=reader.optional_string("qss") or "", palette=palette, font=font)
+    return ThemeConfig(
+        qss=reader.optional_string("qss") or "", style=reader.optional_string("style"), palette=palette, font=font
+    )
 
 
 def _decode_palette(reader: ConfigReader) -> dict[str, str]:

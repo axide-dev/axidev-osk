@@ -8,7 +8,7 @@ for the same event run, so profiles always read up-to-date state.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
@@ -44,6 +44,7 @@ STDIO_CLOSED = "stdio.closed"
 WINDOW_STATE_CHANGED = "window.state_changed"
 DISPLAY_CONFIGURATION_CHANGED = "display.configuration_changed"
 NODE_GEOMETRY_CHANGED = "node.geometry_changed"
+SYSTEM_THEME_CHANGED = "system.theme_changed"
 
 KEYBOARD_DOWN = "keyboard.down"
 KEYBOARD_UP = "keyboard.up"
@@ -59,6 +60,20 @@ LOG_ERROR = "log.error"
 
 _LOCKS = ("capslock", "numlock")
 
+_SYSTEM_COLORS: dict[str, DataValue] = {
+    "window": "#efefef",
+    "base": "#ffffff",
+    "alternate_base": "#f7f7f7",
+    "window_text": "#000000",
+    "text": "#000000",
+    "button": "#efefef",
+    "button_text": "#000000",
+    "highlight": "#308cc6",
+    "highlighted_text": "#ffffff",
+    "placeholder_text": "#808080",
+}
+"""The system's colors until the app reads the real ones, so a theme made from them decodes before it starts."""
+
 
 def _boolean(default: bool = False) -> Variable:
     return Variable(Scalar("boolean"), default)
@@ -68,8 +83,8 @@ def _integer() -> Variable:
     return Variable(Scalar("integer"), 0)
 
 
-def _string() -> Variable:
-    return Variable(Scalar("string"), "")
+def _string(default: str = "") -> Variable:
+    return Variable(Scalar("string"), default)
 
 
 def _record(**fields: Variable) -> Variable:
@@ -94,6 +109,11 @@ OBSERVED_VARIABLES: dict[StatePath, Variable] = {
         status=_string(),
         needs_permission_setup=_boolean(),
         permission_setup_text=_string(),
+    ),
+    ("system",): _record(
+        style=_string("Fusion"),
+        styles=Variable(ListOf(Scalar("string")), ["Fusion"]),
+        palette=_record(**{role: _string(str(color)) for role, color in _SYSTEM_COLORS.items()}),
     ),
     ("app",): _record(profile=_string(), profiles=Variable(ListOf(Scalar("string")), [])),
     ("windows",): Variable(
@@ -138,7 +158,7 @@ OBSERVED_VARIABLES: dict[StatePath, Variable] = {
         {},
     ),
 }
-"""What the engine observes: keys and locks, keyboard output status, the running and available profiles, each built
+"""What the engine observes: keys and locks, keyboard output status, the system's look, the running and available profiles, each built
 window, and each node built with ``report_geometry``."""
 
 
@@ -218,6 +238,15 @@ class NodeGeometryArguments:
     y: int = samples(0)
     width: int = samples(100)
     height: int = samples(100)
+
+
+@dataclass(frozen=True, slots=True)
+class SystemThemeArguments:
+    """The system's Qt style, every installed style, and the system's colors by palette role."""
+
+    style: str = samples("Fusion")
+    styles: tuple[str, ...] = samples(["Fusion"])
+    palette: DataMap = samples(_SYSTEM_COLORS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +522,21 @@ def decode_node_geometry(arguments: DataMap) -> NodeGeometryArguments:
     )
 
 
+def system_theme_changed(style: str, styles: Sequence[str], palette: Mapping[str, str]) -> RuntimeEvent:
+    return validated_event(
+        SYSTEM_THEME_CHANGED, {"style": style, "styles": list(styles), "palette": dict(palette)}, decode_system_theme
+    )
+
+
+def decode_system_theme(arguments: DataMap) -> SystemThemeArguments:
+    require_keys(arguments, ("style", "styles", "palette"))
+    palette = map_value(arguments, "palette")
+    require_keys(palette, tuple(_SYSTEM_COLORS))
+    return SystemThemeArguments(
+        style=string_value(arguments, "style"), styles=string_list_value(arguments, "styles"), palette=palette
+    )
+
+
 def decode_keyboard_down(arguments: DataMap) -> KeyboardDownArguments:
     require_keys(arguments, ("key",), optional=("mods", "repeat"))
     return KeyboardDownArguments(
@@ -551,6 +595,7 @@ def register_engine_events(dispatcher: Dispatcher) -> None:
     dispatcher.register_event(WINDOW_STATE_CHANGED, decode_window_state)
     dispatcher.register_event(DISPLAY_CONFIGURATION_CHANGED, decode_display_configuration)
     dispatcher.register_event(NODE_GEOMETRY_CHANGED, decode_node_geometry)
+    dispatcher.register_event(SYSTEM_THEME_CHANGED, decode_system_theme)
 
 
 def install_engine_handlers(
@@ -597,6 +642,10 @@ def install_engine_handlers(
 
     def record_screens(event: DisplayConfigurationArguments) -> MessageResult:
         return profile_runtime.set_observed(("screens",), list(event.screens))
+
+    def record_system_theme(event: SystemThemeArguments) -> MessageResult:
+        look: DataMap = {"style": event.style, "styles": list(event.styles), "palette": event.palette}
+        return profile_runtime.set_observed(("system",), look)
 
     def record_node_geometry(event: NodeGeometryArguments) -> MessageResult:
         messages = profile_runtime.set_observed(("nodes", event.node, "position"), {"x": event.x, "y": event.y})
@@ -650,6 +699,7 @@ def install_engine_handlers(
     dispatcher.add_event_handler(WINDOW_STATE_CHANGED, record_window_state)
     dispatcher.add_event_handler(NODE_GEOMETRY_CHANGED, record_node_geometry)
     dispatcher.add_event_handler(DISPLAY_CONFIGURATION_CHANGED, record_screens)
+    dispatcher.add_event_handler(SYSTEM_THEME_CHANGED, record_system_theme)
     dispatcher.register_action(KEYBOARD_DOWN, decode_keyboard_down, press)
     dispatcher.register_action(KEYBOARD_UP, decode_keyboard_key, release)
     dispatcher.register_action(KEYBOARD_TAP, decode_keyboard_tap, tap)
