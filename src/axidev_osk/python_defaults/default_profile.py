@@ -12,8 +12,7 @@ from typing import Any
 
 from . import axidev_osk
 from .axidev_osk import std
-from .axidev_osk.std import board, controls, failures, keys, layouts, prompts, wheel, windows
-from .theme import hot_corner_indicator, pointer_locator, theme
+from .axidev_osk.std import board, controls, failures, keys, layouts, prompts, themes, wheel, windows
 
 KEYBOARD = "keyboard"
 KEYBOARD_OPACITY = 0.85
@@ -75,8 +74,35 @@ def _key_node(spot: tuple[int, int, float, str], cell: dict[str, int]) -> axidev
     return keys.at(what, layouts.LAYOUTS, _layout, placement)
 
 
-THEME_ROWS = 16
-"""Room in the theme menu; a machine rarely has more than a handful of Qt styles."""
+THEMES = [
+    themes.theme(
+        "Axidev",
+        id="axidev",
+        window="#0b0b10",
+        button="#151520",
+        text="#f5f6fa",
+        accent="#e61e8c",
+        raised="#12121a",
+        hover="#1d1a27",
+        pressed="#101018",
+        latched="#2a1421",
+        disabled="#0f0f16",
+        border="#2e2a3f",
+        edge="#242433",
+        muted="#b9bbc7",
+        title_hover="#171723",
+        veil="#ffffff",
+        gap="#242424",
+    ),
+    themes.system("System colors", id="system"),
+]
+"""The themes the menu offers before the installed Qt styles; the first is the one used when the saved theme is gone."""
+
+NATIVE_ROWS = 14
+"""Room in the theme menu for Qt styles; a machine rarely has more than a handful."""
+
+HIDDEN_STYLES = ["windowsvista"]
+"""Qt styles the menu leaves out: this one is hard to read on a dark desktop."""
 
 # Settings every profile shares, so they survive a profile switch.
 DWELL_SETTINGS: dict[str, tuple[str, Any]] = {
@@ -113,17 +139,12 @@ def _layout(state: Any) -> str:
     return name if name in layouts.LAYOUTS else "us"
 
 
-def _themes(state: Any) -> list[tuple[str, str]]:
-    """Every look the keyboard can take here, with its caption."""
-
-    return [("axidev", "Axidev"), ("system", "System colors"), *((style, style) for style in state.system.styles)]
+def _themes(state: Any) -> list[axidev_osk.Map]:
+    return [*THEMES, *(themes.native(style) for style in state.system.styles if style not in HIDDEN_STYLES)]
 
 
-def _theme(state: Any) -> str:
-    """The chosen look, or the keyboard's own when the saved one is a style no longer installed."""
-
-    name = state.settings.theme
-    return name if name in dict(_themes(state)) else "axidev"
+_theme = themes.chosen(_themes, lambda state: state.settings.theme)
+"""A binding giving the theme in use."""
 
 
 def _dwell_button(placement: axidev_osk.Map) -> axidev_osk.Map:
@@ -139,8 +160,6 @@ def _dwell_button(placement: axidev_osk.Map) -> axidev_osk.Map:
 def _key_nodes() -> list[axidev_osk.Map]:
     return [_key_node(spot, cell) for spot, cell in zip(SPOTS, _cells(), strict=True)]
 
-
-STRIP_STYLE = {"object_name": "settingsStrip"}
 
 # Dwell option, caption, minimum, maximum, step, unit. Each range holds the
 # default and stays inside the dwell validation; the full speed and stop speed
@@ -206,12 +225,12 @@ def _layout_dropdown(window: str, group: str) -> tuple[axidev_osk.Map, axidev_os
 def _theme_dropdown(window: str, group: str) -> tuple[axidev_osk.Map, axidev_osk.Map]:
     return controls.dropdown(
         f"{window}:theme-menu",
-        _themes,
-        value=_theme,
+        themes.choices(_themes),
+        value=lambda state: _theme(state)["id"],
         on_select=lambda ctx, name: [axidev_osk.state.set("settings.theme", name)],
         label="Theme",
         group=group,
-        rows=THEME_ROWS,
+        rows=len(THEMES) + NATIVE_ROWS,
     )
 
 
@@ -275,7 +294,7 @@ def settings_strip(window: str) -> axidev_osk.Map:
             dwell_button,
         ],
         panels=[profile_panel, layout_panel, theme_panel, dwell_panel],
-        opts={"margins": [10, 0, 10, 2], "style": STRIP_STYLE},
+        opts={"margins": [10, 0, 10, 2], "style": themes.STRIP_STYLE},
     )
 
 
@@ -476,7 +495,7 @@ def social_window() -> axidev_osk.Map:
 def social_profile() -> axidev_osk.Map:
     return axidev_osk.profile(
         state=std.with_state(),
-        theme=theme(_theme),
+        theme=themes.look(_theme),
         windows=_with_settings([social_window(), _quit_prompt(None), failures.notice_window(PROMPT_OPTS)]),
         attachments=[
             axidev_osk.pointer_locator(
@@ -485,7 +504,7 @@ def social_profile() -> axidev_osk.Map:
                 radius_percent=30,
                 maximum_opacity_percent=60,
                 radius_standard_deviations=3,
-                **pointer_locator(_theme),
+                **themes.pointer_locator(_theme),
             ),
         ],
         on=std.with_handlers(
@@ -554,12 +573,12 @@ def _keyboard_attachments() -> list[axidev_osk.Map]:
             radius_percent=30,
             maximum_opacity_percent=60,
             radius_standard_deviations=3,
-            **pointer_locator(_theme),
+            **themes.pointer_locator(_theme),
         ),
         axidev_osk.hot_corners(
             id="hot-corners",
             corners=["top_left", "top_right", "bottom_left", "bottom_right"],
-            **hot_corner_indicator(_theme),
+            **themes.hot_corners(_theme),
         ),
         axidev_osk.secure_input_panel(id="lock-screen-panel", window=KEYBOARD),
     ]
@@ -585,7 +604,7 @@ def _keyboard_handlers(colored: list[axidev_osk.Map]) -> dict[str, Any]:
 def wheel_profile() -> axidev_osk.Map:
     return axidev_osk.profile(
         state=std.with_state(),
-        theme=theme(_theme),
+        theme=themes.look(_theme),
         windows=_with_settings([wheel_window(), *prompt_windows(), failures.notice_window(PROMPT_OPTS)]),
         attachments=_keyboard_attachments(),
         on=_keyboard_handlers(_wheel()["children"]),
@@ -597,7 +616,7 @@ def keyboard_profile() -> axidev_osk.Map:
 
     return axidev_osk.profile(
         state=std.with_state(),
-        theme=theme(_theme),
+        theme=themes.look(_theme),
         windows=_with_settings([keyboard_window(), *prompt_windows(), failures.notice_window(PROMPT_OPTS)]),
         attachments=_keyboard_attachments(),
         on=_keyboard_handlers(_key_nodes()),

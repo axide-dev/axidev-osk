@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from . import board, controls, failures, keys, layouts, locator, prompts, rpc, styles, wheel, windows
+from . import board, controls, failures, keys, layouts, locator, prompts, rpc, styles, themes, wheel, windows
 from .styles import lit
 
 __all__ = [
@@ -19,6 +19,7 @@ __all__ = [
     "prompts",
     "rpc",
     "styles",
+    "themes",
     "wheel",
     "windows",
     "with_handlers",

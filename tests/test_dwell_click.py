@@ -107,22 +107,23 @@ class TestDwellClickController:
         self.other_key.setGeometry(110, 10, 80, 80)
         self.window.show()
         QApplication.processEvents()
+        self.config = DwellClickConfig(
+            enabled=True,
+            delay_ms=200,
+            dead_zone_px=10,
+            full_speed_px_s=20,
+            stop_speed_px_s=240,
+            maximum_progress_rate=1.75,
+            indicator_start_progress=0.25,
+            direction_reversal_progress_factor=0.5,
+            movement_penalty_px=15,
+            distance_curve_full_px=200,
+            velocity_release_ms=100,
+        )
         self.controller = DwellClickController(
             self.window,
             self.window,
-            DwellClickConfig(
-                enabled=True,
-                delay_ms=200,
-                dead_zone_px=10,
-                full_speed_px_s=20,
-                stop_speed_px_s=240,
-                maximum_progress_rate=1.75,
-                indicator_start_progress=0.25,
-                direction_reversal_progress_factor=0.5,
-                movement_penalty_px=15,
-                distance_curve_full_px=200,
-                velocity_release_ms=100,
-            ),
+            self.config,
             # The app posts dwell.completed, and the default config clicks there with window.click.
             lambda point: click_at(self.window, point),
         )
@@ -149,6 +150,8 @@ class TestDwellClickController:
         assert len(painted) == pytest.approx(50, abs=2)
 
     def test_activates_exact_key_under_current_pointer(self) -> None:
+        # The dot must still show when the click is seen, however late that is.
+        self.controller.set_config(replace(self.config, indicator_fade_ms=60_000))
         clicks: list[str] = []
         self.key.clicked.connect(lambda: clicks.append("A"))
         self.other_key.clicked.connect(lambda: clicks.append("B"))
