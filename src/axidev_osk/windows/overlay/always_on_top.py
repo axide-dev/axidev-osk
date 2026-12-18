@@ -193,6 +193,8 @@ class AlwaysOnTopWindowController:
         self._layer_shell_pending_move_y = 0
         self._layer_shell_move_scheduled = False
         self._floating_position_initialized = False
+        # Where a resize moved the window to keep it on its screen, and the corner it left.
+        self._displaced: tuple[tuple[int, int], tuple[int, int]] | None = None
         self._show_adjustments_applied = False
         self._layer_shell_startup_refresh_applied = False
         self._input_panel_attachment = None
@@ -512,18 +514,28 @@ class AlwaysOnTopWindowController:
         self._window.move(*self._kept_on_screen(self._window.x() + dx, self._window.y() + dy))
         self._floating_position_initialized = True
 
-    def keep_on_screen(self) -> None:
-        """Move a floating window back inside its screen's available area, unless ``keep_on_screen`` is off.
+    def keep_corner(self, x: int, y: int) -> None:
+        """After a resize, put the window's top-left corner back at ``(x, y)``, or as near as its screen allows.
 
-        Layer-shell margins are bounded when they move, and KWin places the
-        input panel itself, so neither changes here.
+        A window that had to move to fit returns to the corner it left once it
+        fits there again, unless it was moved in the meantime. KWin places the
+        input panel itself, so it does not change here.
         """
 
-        if self._backend in (OverlayBackend.WAYLAND_LAYER_SHELL, OverlayBackend.WAYLAND_INPUT_PANEL):
+        if self._backend == OverlayBackend.WAYLAND_INPUT_PANEL:
             return
-        kept = self._kept_on_screen(self._window.x(), self._window.y())
-        if kept != (self._window.x(), self._window.y()):
-            self._window.move(*kept)
+        layer_shell = self._backend == OverlayBackend.WAYLAND_LAYER_SHELL
+        if layer_shell and not self._layer_shell_position_initialized:
+            return
+        wanted = (x, y)
+        if self._displaced is not None and self._displaced[0] == wanted:
+            wanted = self._displaced[1]
+        if layer_shell:
+            self.restore_position(*wanted)
+        else:
+            self._window.move(*self._kept_on_screen(*wanted))
+        kept = self.position()
+        self._displaced = (kept, wanted) if kept != wanted else None
 
     def _kept_on_screen(self, x: int, y: int) -> tuple[int, int]:
         """Where a floating window's corner at ``(x, y)`` stays: inside its screen unless ``keep_on_screen`` is off."""
@@ -832,10 +844,10 @@ class PlainWindowController:
 
         self._window.move(x, y)
 
-    def keep_on_screen(self) -> None:
+    def keep_corner(self, x: int, y: int) -> None:
         """Leave plain windows where the window manager put them."""
 
-        return
+        del x, y
 
     def move_by(self, dx: int, dy: int) -> None:
         """Move the window, or raise on Wayland, where an ordinary window cannot place itself."""

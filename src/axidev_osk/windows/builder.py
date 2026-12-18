@@ -25,7 +25,7 @@ from ..runtime.app_messages import (
     window_resize_dragged,
 )
 from ..runtime.engine_messages import window_state_changed
-from ..widget_properties import COMPONENT_ID, COMPONENT_TYPE, PASSES_INPUT_BLOCK
+from ..widget_properties import COMPONENT_ID, COMPONENT_TYPE, PASSES_INPUT_BLOCK, POINTER_LOCATOR_ENABLED
 from .chrome import OverlayChromeWidgets, install_overlay_chrome
 from .dwell_click import DwellClickController, click_at
 from .opacity import WindowOpacityController
@@ -213,8 +213,9 @@ class RuntimeWindow(QMainWindow):
         refit_now = previous is not None and values.fit_content and not previous.fit_content
         self._fit_content = values.fit_content
         if refit_now:
+            corner = self._overlay.position()
             self.resize(self._fitted_size(self._minimum_size))
-            self._overlay.keep_on_screen()
+            self._overlay.keep_corner(*corner)
         if previous is not None and values.minimum_size != previous.minimum_size:
             self._refit()
 
@@ -360,16 +361,18 @@ class RuntimeWindow(QMainWindow):
 
         The window never gets smaller than that size. With ``fit_content`` it
         also takes that size, so a size the user chose stays only until the
-        content changes; without it the window keeps any larger size.
+        content changes; without it the window keeps any larger size. Its
+        top-left corner stays in place, so it grows to the right and down.
         """
 
         fitted = self._fitted_size(self._minimum_size)
         if fitted == self.minimumSize():
             return
+        corner = self._overlay.position()
         self.setMinimumSize(fitted)
         if self._fit_content:
             self.resize(fitted)
-            self._overlay.keep_on_screen()
+        self._overlay.keep_corner(*corner)
         self._report_state()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # type: ignore[override]
@@ -459,6 +462,9 @@ def build_profile_window(
         surface.setProperty(COMPONENT_TYPE, "surface")
         surface.setProperty(COMPONENT_ID, config.id)
         surface.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        if installed.pointer_locators:
+            # Qt does not match a widget's style rules again when its parent's properties change.
+            surface.setProperty(POINTER_LOCATOR_ENABLED, True)
         layout = QVBoxLayout(surface)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

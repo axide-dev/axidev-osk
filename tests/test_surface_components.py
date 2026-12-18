@@ -69,5 +69,4 @@ class TestRootSurfaceComponent:
         assert surface.findChild(PointerLocator, "pointerLocator") is locator
         assert locator.parentWidget() is surface
         assert locator.property("componentId") == _config().id
-        assert surface.property("pointerLocatorEnabled")
         assert surface.children() == [locator, content]
