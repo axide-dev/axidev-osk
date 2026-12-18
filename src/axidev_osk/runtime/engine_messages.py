@@ -92,10 +92,10 @@ def _record(**fields: Variable) -> Variable:
     return Variable(record, record_default(record))
 
 
-def running_profile(profiles: Sequence[str], profile: str) -> dict[StatePath, DataValue]:
-    """What the engine records when a profile starts: every profile's ID, and the one now running."""
+def running_profile(profiles: Sequence[str], profile: str, context: Sequence[str] = ()) -> dict[StatePath, DataValue]:
+    """What the engine records when a profile starts: every profile's ID, the one now running, and the launch context."""
 
-    return {("app", "profiles"): list(profiles), ("app", "profile"): profile}
+    return {("app", "profiles"): list(profiles), ("app", "profile"): profile, ("app", "context"): list(context)}
 
 
 # Variables the engine writes from observations; profiles read them but cannot set them. A value a
@@ -115,7 +115,11 @@ OBSERVED_VARIABLES: dict[StatePath, Variable] = {
         styles=Variable(ListOf(Scalar("string")), ["Fusion"]),
         palette=_record(**{role: _string(str(color)) for role, color in _SYSTEM_COLORS.items()}),
     ),
-    ("app",): _record(profile=_string(), profiles=Variable(ListOf(Scalar("string")), [])),
+    ("app",): _record(
+        profile=_string(),
+        profiles=Variable(ListOf(Scalar("string")), []),
+        context=Variable(ListOf(Scalar("string")), []),
+    ),
     ("windows",): Variable(
         MapOf(
             Record(

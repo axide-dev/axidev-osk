@@ -1578,7 +1578,7 @@ class _KeyboardSupervisor:
         if now < self.next_start:
             return
         try:
-            self.process = subprocess.Popen([str(_runtime_launcher())], env=self.environment)
+            self.process = subprocess.Popen([str(_runtime_launcher()), "--context", "login"], env=self.environment)
             self.started_at = now
         except OSError as exc:
             delay = RETRY_DELAYS[self.delay_index]

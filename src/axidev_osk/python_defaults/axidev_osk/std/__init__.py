@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from . import board, controls, failures, keys, layouts, locator, prompts, rpc, styles, themes, wheel, windows
+from . import board, context, controls, failures, keys, layouts, locator, prompts, rpc, styles, themes, wheel, windows
 from .styles import lit
 
 __all__ = [
     "board",
+    "context",
     "controls",
     "failures",
     "keys",

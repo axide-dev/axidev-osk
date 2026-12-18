@@ -12,7 +12,7 @@ from typing import Any
 
 from . import axidev_osk
 from .axidev_osk import std
-from .axidev_osk.std import board, controls, failures, keys, layouts, prompts, themes, wheel, windows
+from .axidev_osk.std import board, context, controls, failures, keys, layouts, prompts, themes, wheel, windows
 
 KEYBOARD = "keyboard"
 KEYBOARD_OPACITY = 0.85
@@ -60,6 +60,12 @@ def _cells() -> list[dict[str, int]]:
     return cells
 
 
+def _ghost_offered(state: Any) -> bool:
+    """Not on login and lock screens, which have no hot corner to bring a ghosted keyboard back, nor with ``no-ghost``."""
+
+    return not any(context.has(state, entry) for entry in ("login", "lock", "no-ghost"))
+
+
 def _key_node(spot: tuple[int, int, float, str], cell: dict[str, int]) -> axidev_osk.Map:
     _row, _column, width, what = spot
     placement = {
@@ -68,7 +74,7 @@ def _key_node(spot: tuple[int, int, float, str], cell: dict[str, int]) -> axidev
         "min_height": KEY_UNIT_PX,
     }
     if what == "ghost":
-        return windows.ghost_button(KEYBOARD, {"id": "ghost", **placement})
+        return windows.ghost_button(KEYBOARD, {"id": "ghost", "visible": _ghost_offered, **placement})
     if what == "dwell":
         return _dwell_button(placement)
     return keys.at(what, layouts.LAYOUTS, _layout, placement)

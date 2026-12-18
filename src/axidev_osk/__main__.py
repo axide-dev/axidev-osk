@@ -14,7 +14,7 @@ if not __package__:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the GUI without arguments, otherwise dispatch the headless CLI."""
+    """Run the GUI without arguments, otherwise let the command line decide."""
 
     args = list(sys.argv[1:] if argv is None else argv)
     if args:

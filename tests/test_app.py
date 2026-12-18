@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 from unittest.mock import Mock
 
+import pytest
 from PySide6.QtCore import QObject
 
-from axidev_osk.app import ApplicationMode, _input_panel_services
+from axidev_osk.app import CONTEXT_ENV, ApplicationMode, _input_panel_services, launch_context
 from axidev_osk.platform.overlay import OverlayBackend
 
 
@@ -41,3 +43,16 @@ class TestInputPanelRuntime:
         )
 
         assert services is None
+
+
+class TestLaunchContext:
+    def test_variable_and_argument_add_up_and_the_variable_is_not_inherited(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(CONTEXT_ENV, "lock, no-ghost,")
+
+        assert launch_context("theme=dark") == ["lock", "no-ghost", "theme=dark"]
+        assert CONTEXT_ENV not in os.environ
+
+    def test_an_ordinary_launch_has_no_context(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(CONTEXT_ENV, raising=False)
+
+        assert launch_context("") == []
