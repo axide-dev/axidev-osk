@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from ..config.variables import ListOf, MapOf, Record, Scalar, StatePath, Variable, record_default
-from ..messages import DataMap, DataValue, MessageResult, RuntimeAction, RuntimeEvent
+from ..messages import MESSAGE_FORMATS, DataMap, DataValue, MessageResult, RuntimeAction, RuntimeEvent
 from .decoding import (
     bool_value,
     decode_empty,
@@ -38,6 +38,9 @@ KEYBOARD_STATUS_CHANGED = "keyboard.status_changed"
 KEYBOARD_PERMISSION_REQUIRED = "keyboard.permission_required"
 KEYBOARD_RESET = "keyboard.reset"
 PROCESS_EXITED = "process.exited"
+PROCESS_RECEIVED = "process.received"
+STDIO_RECEIVED = "stdio.received"
+STDIO_CLOSED = "stdio.closed"
 WINDOW_STATE_CHANGED = "window.state_changed"
 DISPLAY_CONFIGURATION_CHANGED = "display.configuration_changed"
 NODE_GEOMETRY_CHANGED = "node.geometry_changed"
@@ -47,6 +50,9 @@ KEYBOARD_UP = "keyboard.up"
 KEYBOARD_TAP = "keyboard.tap"
 KEYBOARD_TYPE_TEXT = "keyboard.type_text"
 PROCESS_SPAWN = "process.spawn"
+PROCESS_SEND = "process.send"
+PROCESS_STOP = "process.stop"
+STDIO_SEND = "stdio.send"
 LOG_INFO = "log.info"
 LOG_WARN = "log.warn"
 LOG_ERROR = "log.error"
@@ -160,6 +166,19 @@ class ProcessExitedArguments:
 
 
 @dataclass(frozen=True, slots=True)
+class ProcessMessageArguments:
+    """One message from or to a program started with ``stdio``."""
+
+    tag: str = samples("example")
+    message: DataValue = samples("example", {"example": 1})
+
+
+@dataclass(frozen=True, slots=True)
+class StdioMessageArguments:
+    message: DataValue = samples("example", {"example": 1})
+
+
+@dataclass(frozen=True, slots=True)
 class WindowStateArguments:
     window_id: str = profile_window(key="window")
     visible: bool = samples(False, True)
@@ -229,6 +248,12 @@ class ProcessSpawnArguments:
     argv: tuple[str, ...]
     tag: str
     detached: bool
+    stdio: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessStopArguments:
+    tag: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +272,17 @@ class KeyboardEffects(Protocol):
 
 
 class ProcessEffects(Protocol):
-    def spawn(self, argv: tuple[str, ...], tag: str, detached: bool) -> None: ...
+    def spawn(self, argv: tuple[str, ...], tag: str, detached: bool, stdio: str | None) -> None: ...
+
+    def send(self, tag: str, message: DataValue) -> None: ...
+
+    def terminate(self, tag: str) -> None: ...
+
+    def end_conversations(self) -> None: ...
+
+
+class StdioEffects(Protocol):
+    def send(self, message: DataValue) -> None: ...
 
 
 def input_key(key: str, text: str | None, modifiers: tuple[str, ...], pressed: bool) -> RuntimeEvent:
@@ -291,6 +326,18 @@ def process_exited(tag: str, code: int, error: str | None = None) -> RuntimeEven
     if error is not None:
         arguments["error"] = error
     return validated_event(PROCESS_EXITED, arguments, decode_process_exited)
+
+
+def process_received(tag: str, message: DataValue) -> RuntimeEvent:
+    return validated_event(PROCESS_RECEIVED, {"tag": tag, "message": message}, decode_process_message)
+
+
+def stdio_received(message: DataValue) -> RuntimeEvent:
+    return validated_event(STDIO_RECEIVED, {"message": message}, decode_stdio_message)
+
+
+def stdio_closed() -> RuntimeEvent:
+    return validated_event(STDIO_CLOSED, {}, decode_empty)
 
 
 def window_state_changed(
@@ -359,6 +406,21 @@ def decode_process_exited(arguments: DataMap) -> ProcessExitedArguments:
         code=int_value(arguments, "code"),
         error=optional_string_value(arguments, "error") if "error" in arguments else None,
     )
+
+
+def decode_process_message(arguments: DataMap) -> ProcessMessageArguments:
+    require_keys(arguments, ("tag", "message"))
+    return ProcessMessageArguments(tag=string_value(arguments, "tag"), message=arguments["message"])
+
+
+def decode_process_stop(arguments: DataMap) -> ProcessStopArguments:
+    require_keys(arguments, ("tag",))
+    return ProcessStopArguments(tag=string_value(arguments, "tag"))
+
+
+def decode_stdio_message(arguments: DataMap) -> StdioMessageArguments:
+    require_keys(arguments, ("message",))
+    return StdioMessageArguments(message=arguments["message"])
 
 
 def decode_window_state(arguments: DataMap) -> WindowStateArguments:
@@ -459,15 +521,17 @@ def decode_text(arguments: DataMap) -> TextArguments:
 
 
 def decode_process_spawn(arguments: DataMap) -> ProcessSpawnArguments:
-    require_keys(arguments, ("argv", "tag"), optional=("detached",))
+    require_keys(arguments, ("argv", "tag"), optional=("detached", "stdio"))
     argv = string_list_value(arguments, "argv")
     if not argv or not argv[0]:
         raise ValueError("Argument 'argv' must start with a program name")
-    return ProcessSpawnArguments(
-        argv=argv,
-        tag=string_value(arguments, "tag"),
-        detached=bool_value(arguments, "detached") if "detached" in arguments else False,
-    )
+    detached = bool_value(arguments, "detached") if "detached" in arguments else False
+    stdio = string_value(arguments, "stdio") if "stdio" in arguments else None
+    if stdio is not None and stdio not in MESSAGE_FORMATS:
+        raise ValueError(f"Argument 'stdio' must be one of {', '.join(sorted(MESSAGE_FORMATS))}")
+    if stdio is not None and detached:
+        raise ValueError("A detached process cannot exchange messages over stdio")
+    return ProcessSpawnArguments(argv=argv, tag=string_value(arguments, "tag"), detached=detached, stdio=stdio)
 
 
 def decode_log(arguments: DataMap) -> LogArguments:
@@ -481,6 +545,9 @@ def register_engine_events(dispatcher: Dispatcher) -> None:
     dispatcher.register_event(KEYBOARD_PERMISSION_REQUIRED, decode_empty)
     dispatcher.register_event(KEYBOARD_RESET, decode_empty)
     dispatcher.register_event(PROCESS_EXITED, decode_process_exited)
+    dispatcher.register_event(PROCESS_RECEIVED, decode_process_message)
+    dispatcher.register_event(STDIO_RECEIVED, decode_stdio_message)
+    dispatcher.register_event(STDIO_CLOSED, decode_empty)
     dispatcher.register_event(WINDOW_STATE_CHANGED, decode_window_state)
     dispatcher.register_event(DISPLAY_CONFIGURATION_CHANGED, decode_display_configuration)
     dispatcher.register_event(NODE_GEOMETRY_CHANGED, decode_node_geometry)
@@ -492,6 +559,7 @@ def install_engine_handlers(
     profile_runtime: ProfileRuntime,
     keyboard: KeyboardEffects,
     processes: ProcessEffects,
+    stdio: StdioEffects | None = None,
 ) -> None:
     """Declare the observed variables, then register engine actions and the handlers that record state.
 
@@ -553,7 +621,21 @@ def install_engine_handlers(
         return []
 
     def spawn(arguments: ProcessSpawnArguments) -> MessageResult:
-        processes.spawn(arguments.argv, arguments.tag, arguments.detached)
+        processes.spawn(arguments.argv, arguments.tag, arguments.detached, arguments.stdio)
+        return []
+
+    def send_to_process(arguments: ProcessMessageArguments) -> MessageResult:
+        processes.send(arguments.tag, arguments.message)
+        return []
+
+    def stop_process(arguments: ProcessStopArguments) -> MessageResult:
+        processes.terminate(arguments.tag)
+        return []
+
+    def send_to_stdio(arguments: StdioMessageArguments) -> MessageResult:
+        if stdio is None:
+            raise ValueError("This app has no stdio service")
+        stdio.send(arguments.message)
         return []
 
     def log_at(level: int) -> "Callable[[LogArguments], MessageResult]":
@@ -573,6 +655,9 @@ def install_engine_handlers(
     dispatcher.register_action(KEYBOARD_TAP, decode_keyboard_tap, tap)
     dispatcher.register_action(KEYBOARD_TYPE_TEXT, decode_text, type_text)
     dispatcher.register_action(PROCESS_SPAWN, decode_process_spawn, spawn)
+    dispatcher.register_action(PROCESS_SEND, decode_process_message, send_to_process)
+    dispatcher.register_action(PROCESS_STOP, decode_process_stop, stop_process)
+    dispatcher.register_action(STDIO_SEND, decode_stdio_message, send_to_stdio)
     dispatcher.register_action(LOG_INFO, decode_log, log_at(logging.INFO))
     dispatcher.register_action(LOG_WARN, decode_log, log_at(logging.WARNING))
     dispatcher.register_action(LOG_ERROR, decode_log, log_at(logging.ERROR))

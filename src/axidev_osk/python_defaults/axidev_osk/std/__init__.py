@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from . import board, controls, failures, keys, layouts, locator, prompts, styles, wheel, windows
+from . import board, controls, failures, keys, layouts, locator, prompts, rpc, styles, wheel, windows
 from .styles import lit
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "lit",
     "locator",
     "prompts",
+    "rpc",
     "styles",
     "wheel",
     "windows",
@@ -31,7 +32,7 @@ def with_state(state: Mapping[str, Any] | None = None) -> dict[str, Any]:
     merged: dict[str, Any] = dict(state or {})
     if "std" in merged:
         raise ValueError("Profile state cannot declare std; the library declares it")
-    merged["std"] = {**keys.STATE, **windows.STATE, **controls.STATE, **wheel.STATE, **failures.STATE, **locator.STATE}
+    merged["std"] = {**keys.STATE, **windows.STATE, **controls.STATE, **wheel.STATE, **failures.STATE, **locator.STATE, **rpc.STATE}
     return merged
 
 
@@ -45,7 +46,7 @@ def with_handlers(
     left-clicks where a dwell completes. With ``failure_notice`` it also shows
     ``failures.notice_window`` on ``callback.failed`` and ``action.failed``;
     the profile must then have that window. ``also`` adds handler tables some
-    helpers give, such as ``locator.on``. A profile handler for the same event
+    helpers give, such as ``locator.on`` and ``rpc.on``. A profile handler for the same event
     runs after the library's.
     """
 

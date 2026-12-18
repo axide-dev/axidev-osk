@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from axidev_osk.attachments.runtime import WindowAttachments
 from axidev_osk.config.models import HotCornerConfig
 from axidev_osk.config.profile import ProfileConfig, WindowConfig
-from axidev_osk.messages import DataMap, MessageResult
+from axidev_osk.messages import DataMap, DataValue, MessageResult
 from axidev_osk.runtime.app_messages import APP_ACTION_DECODERS
 from axidev_osk.runtime.dispatcher import Dispatcher
 from axidev_osk.runtime.engine import Engine, build_engine
@@ -219,8 +219,17 @@ class RecordingProcesses:
     def __init__(self) -> None:
         self.spawned: list[tuple[tuple[str, ...], str, bool]] = []
 
-    def spawn(self, argv: tuple[str, ...], tag: str, detached: bool) -> None:
+    def spawn(self, argv: tuple[str, ...], tag: str, detached: bool, stdio: str | None) -> None:
         self.spawned.append((argv, tag, detached))
+
+    def send(self, tag: str, message: DataValue) -> None:
+        raise ValueError(f"No process tagged {tag!r} is exchanging messages")
+
+    def terminate(self, tag: str) -> None:
+        raise ValueError(f"No process tagged {tag!r} is running")
+
+    def end_conversations(self) -> None:
+        """Nothing was started."""
 
 
 def make_test_engine(keyboard_backend: Any) -> Engine:

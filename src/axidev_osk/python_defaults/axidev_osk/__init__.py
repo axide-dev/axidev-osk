@@ -8,7 +8,7 @@ Everything here builds plain maps. Nothing calls the engine directly. A Lua
 - Attachment builders: ``dwell``, ``pointer_locator``, ``hot_corners``,
   ``secure_input_panel``.
 - Action builders grouped by subject: ``state``, ``keyboard``, ``window``,
-  ``profile``, ``process``, ``log``, ``app``, ``linux``.
+  ``profile``, ``process``, ``stdio``, ``log``, ``app``, ``linux``.
 - State declarations: ``var`` with the types ``list_of``, ``map_of``, and
   ``record``.
 - Helpers: ``config``, ``profile``, ``merge``, ``read``.
@@ -91,12 +91,20 @@ def record(fields: Mapping[str, Map]) -> Map:
 
 
 def config(
-    *, active_profile: str, profiles: Mapping[str, Map], state: Map | None = None, save_profile: bool = False
+    *,
+    active_profile: str,
+    profiles: Mapping[str, Map],
+    state: Map | None = None,
+    save_profile: bool = False,
+    stdio: str | None = None,
 ) -> Map:
     """Build a root config; ``state`` declares variables every profile shares, which survive a profile switch.
 
     With ``save_profile`` the app starts with the last profile used, and with
-    ``active_profile`` only until a switch.
+    ``active_profile`` only until a switch. ``stdio`` exchanges one message per
+    line with the program that started the app, as ``"json"`` or ``"text"``:
+    each arrives as ``stdio.received``, ``stdio.send`` answers, and
+    ``stdio.closed`` tells that no more will come.
     """
 
     result: Map = {"active_profile": active_profile, "profiles": dict(profiles)}
@@ -104,6 +112,8 @@ def config(
         result["state"] = state
     if save_profile:
         result["save_profile"] = True
+    if stdio is not None:
+        result["stdio"] = stdio
     return result
 
 
@@ -300,8 +310,29 @@ class timer:  # noqa: N801
 
 class process:  # noqa: N801
     @staticmethod
-    def spawn(argv: list[str], tag: str, detached: bool = False) -> Map:
-        return action("process.spawn", argv=list(argv), tag=tag, detached=detached)
+    def spawn(argv: list[str], tag: str, detached: bool = False, *, stdio: str | None = None) -> Map:
+        """Run a program; ``stdio`` exchanges one message per line with it, as ``"json"`` or ``"text"``.
+
+        Each message arrives as ``process.received`` with the ``tag``. Such a
+        program ends with the profile that started it.
+        """
+
+        return action("process.spawn", argv=list(argv), tag=tag, detached=detached, stdio=stdio)
+
+    @staticmethod
+    def send(tag: str, message: Any) -> Map:
+        # Built directly, because None is a message too.
+        return {"action": "process.send", "arguments": {"tag": tag, "message": message}}
+
+    @staticmethod
+    def stop(tag: str) -> Map:
+        return action("process.stop", tag=tag)
+
+
+class stdio:  # noqa: N801
+    @staticmethod
+    def send(message: Any) -> Map:
+        return {"action": "stdio.send", "arguments": {"message": message}}
 
 
 class log:  # noqa: N801

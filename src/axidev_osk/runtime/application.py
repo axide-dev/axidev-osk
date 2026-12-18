@@ -26,6 +26,7 @@ from ..services import register_services
 from ..services.keyboard import KeyboardService
 from ..services.process import ProcessService
 from ..services.saved_state import SavedStateService
+from ..services.stdio import StdioService
 from ..styles.theme import apply_theme
 from ..windows.builder import RuntimeWindow, build_profile_window
 from .app_messages import (
@@ -112,7 +113,11 @@ class ApplicationRuntime:
         self._saved_state = saved_state
         if saved_state is not None:
             self._services.register("saved_state", saved_state)
-        engine = build_engine(self._dispatcher, keyboard=self._keyboard, processes=processes, saved_state=saved_state)
+        self._stdio = StdioService()
+        self._services.register("stdio", self._stdio)
+        engine = build_engine(
+            self._dispatcher, keyboard=self._keyboard, processes=processes, saved_state=saved_state, stdio=self._stdio
+        )
         self.engine = engine
         hot_corners = self._services.find("hot_corner")
         self._attachments = AttachmentRuntime(
@@ -122,6 +127,10 @@ class ApplicationRuntime:
             hot_corners=hot_corners if isinstance(hot_corners, HotCornerService) else None,
         )
         self._root: RootConfig = engine.decoder().decode_config(root_config)
+        if self._root.stdio is not None and self._services.find("secure_input_panel_worker") is not None:
+            _logger.warning("stdio stays off: the lock screen controls this app over standard input and output")
+        else:
+            self._stdio.message_format = self._root.stdio
         self._profile: ProfileConfig = self._first_profile(needs_panel)
         self._unbind_theme: Unsubscribe | None = None
         self._switching_to: str | None = None

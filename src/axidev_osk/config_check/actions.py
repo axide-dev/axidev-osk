@@ -13,7 +13,7 @@ from ..runtime.app_messages import (
     WindowPointArguments,
     WindowSizeArguments,
 )
-from ..runtime.engine_messages import KeyboardDownArguments, KeyboardKeyArguments, KeyboardTapArguments
+from ..runtime.engine_messages import STDIO_SEND, KeyboardDownArguments, KeyboardKeyArguments, KeyboardTapArguments
 from ..services.keyboard.names import KeyNameError, KeyNames
 
 DecoderLookup = Callable[[str], Callable[[DataMap], object] | None]
@@ -25,8 +25,9 @@ class ActionRules:
     An action fails when its name is not registered or its arguments do not
     decode, when a keyboard action names a key or modifier by anything but its
     official spelling, when a window action names a window the profile does not
-    define, or when ``profile.switch`` names a profile the root config does not
-    have. ``state.set`` paths and values are checked where the state is.
+    define, when ``profile.switch`` names a profile the root config does not
+    have, or when ``stdio.send`` runs with the root config's ``stdio`` off.
+    ``state.set`` paths and values are checked where the state is.
     """
 
     def __init__(
@@ -36,11 +37,13 @@ class ActionRules:
         names: KeyNames,
         windows: Iterable[str],
         profiles: Iterable[str],
+        stdio: bool = False,
     ) -> None:
         self._decoder_for = decoder_for
         self._names = names
         self._windows = frozenset(windows)
         self._profiles = frozenset(profiles)
+        self._stdio = stdio
 
     def problems(self, action: RuntimeAction) -> list[str]:
         """Why ``action`` would fail, or nothing when it would run."""
@@ -65,4 +68,6 @@ class ActionRules:
             return [f"Action {action.action!r} names window {decoded.window_id!r}, which the profile does not define"]
         if isinstance(decoded, ProfileSwitchArguments) and decoded.profile not in self._profiles:
             return [f"Action {action.action!r} names profile {decoded.profile!r}, which the config does not have"]
+        if action.action == STDIO_SEND and not self._stdio:
+            return [f"Action {action.action!r} needs the root config's stdio option"]
         return []

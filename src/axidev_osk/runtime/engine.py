@@ -12,7 +12,7 @@ from ..nodes import NodeBuilder, NodeKindRegistry, register_builtin_nodes
 from ..nodes.pointer import register_pointer_events
 from .app_messages import register_app_events
 from .dispatcher import Dispatcher
-from .engine_messages import KeyboardEffects, ProcessEffects, install_engine_handlers, register_engine_events
+from .engine_messages import KeyboardEffects, ProcessEffects, StdioEffects, install_engine_handlers, register_engine_events
 from .profile_runtime import (
     STATE_SAVE,
     BindingTracker,
@@ -56,6 +56,7 @@ def build_engine(
     keyboard: KeyboardEffects,
     processes: ProcessEffects,
     saved_state: SavedStateEffects | None = None,
+    stdio: StdioEffects | None = None,
 ) -> Engine:
     """Register every built-in event on ``dispatcher`` and return the engine pieces.
 
@@ -77,11 +78,12 @@ def build_engine(
     register_pointer_events(dispatcher)
     functions = FunctionRegistry()
     profile = ProfileRuntime(dispatcher, functions, StateTree())
-    install_engine_handlers(dispatcher, profile_runtime=profile, keyboard=keyboard, processes=processes)
+    install_engine_handlers(dispatcher, profile_runtime=profile, keyboard=keyboard, processes=processes, stdio=stdio)
     dispatcher.register_action(STATE_SAVE, decode_state_save, save)
     timers = Timers(dispatcher)
     timers.register()
     profile.when_stopped(timers.cancel_all)
+    profile.when_stopped(lambda: processes.end_conversations())
     bindings = BindingTracker(dispatcher, functions, profile.state)
     nodes = NodeKindRegistry(dispatcher)
     register_builtin_nodes(nodes)

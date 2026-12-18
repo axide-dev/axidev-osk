@@ -11,6 +11,9 @@ from typing import TypeAlias
 DataValue: TypeAlias = None | bool | int | float | str | list["DataValue"] | dict[str, "DataValue"]
 DataMap: TypeAlias = dict[str, DataValue]
 
+MESSAGE_FORMATS = frozenset({"json", "text"})
+"""How a line exchanged with another program carries a message."""
+
 _MESSAGE_NAME = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 
 

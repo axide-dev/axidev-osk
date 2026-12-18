@@ -38,7 +38,9 @@ class Harness:
         self.backend = RecordingBackend(KeyNames.load())
         self.keyboard = KeyboardService(self.backend)  # type: ignore[arg-type]
         self.spawned: list[tuple[tuple[str, ...], str, bool]] = []
-        processes = SimpleNamespace(spawn=lambda argv, tag, detached: self.spawned.append((argv, tag, detached)))
+        processes = SimpleNamespace(
+            spawn=lambda argv, tag, detached, stdio: self.spawned.append((argv, tag, detached)), end_conversations=lambda: None
+        )
         self.engine = build_engine(self.dispatcher, keyboard=self.keyboard, processes=processes)  # type: ignore[arg-type]
         self.keyboard.bind_dispatcher(self.dispatcher)
         decoder = ConfigDecoder(
@@ -268,7 +270,7 @@ class TestProcessService:
 
         dispatcher.add_event_handler(PROCESS_EXITED, record)
         service.start(dispatcher)
-        service.spawn(argv, "probe", False)
+        service.spawn(argv, "probe", False, None)
         deadline = QDeadlineTimer(10_000)
         while not exits and not deadline.hasExpired():
             app.processEvents()
