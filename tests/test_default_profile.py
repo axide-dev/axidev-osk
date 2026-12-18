@@ -112,7 +112,7 @@ class TestLayoutParity:
         harness = DefaultProfileHarness(request)
 
         for node_id in harness.key_ids():
-            if node_id in {"ghost", "dwell"}:
+            if node_id in {"ghost", "ctrl-space"}:
                 continue
             harness.tap(node_id)
             if node_id.removeprefix("key:") in _MODIFIERS:
@@ -235,17 +235,24 @@ class TestBehaviorParity:
         assert harness.window._input_blocker is None
         assert harness.actions == []
 
-    def test_dwell_key_toggles_the_dwell_attachment(self) -> None:
+    def test_ctrl_space_key_holds_both_until_released_without_repeating(self) -> None:
         harness = self.harness
-        enabled = ("settings", "dwell", "enabled")
 
-        harness.tap("dwell")
-        assert harness.engine.profile.state.get(enabled) is True
-        assert harness.nodes["dwell"].property("latched")
-        harness.tap("dwell")
+        harness.press("ctrl-space")
+        assert harness.backend.sent == [("down", "Space", ("Ctrl",), False)]
+        harness.release("ctrl-space")
 
-        assert harness.engine.profile.state.get(enabled) is False
-        assert not harness.nodes["dwell"].property("latched")
+        assert harness.backend.sent[1:] == [("up", "Space")]
+
+    def test_ctrl_space_key_leaves_a_latched_ctrl_held(self) -> None:
+        harness = self.harness
+        harness.tap("key:LCTL")
+        harness.emit(input_key("CtrlLeft", None, ("Ctrl",), True))
+        harness.backend.sent.clear()
+
+        harness.tap("ctrl-space")
+
+        assert harness.backend.sent == [("down", "Space", (), False), ("up", "Space")]
 
     def test_settings_strip_drives_opacity_and_the_dwell_attachment(self) -> None:
         harness = self.harness
@@ -263,7 +270,6 @@ class TestBehaviorParity:
         dwell = harness.attachments.for_window("keyboard").dwell
         assert dwell is not None
         assert dwell.enabled
-        assert harness.nodes["dwell"].property("latched")
 
     def test_hot_corner_toggles_the_keyboard(self) -> None:
         harness = self.harness
@@ -378,7 +384,7 @@ EXPECTED_GRID = [
     (0, 40, 1, 4, 32, 32, 'F10'),
     (0, 44, 1, 4, 32, 32, 'F11'),
     (0, 48, 1, 4, 32, 32, 'F12'),
-    (0, 52, 1, 4, 32, 32, 'Dwell'),
+    (0, 52, 1, 4, 32, 32, 'Ctrl\nSpace'),
     (0, 60, 1, 4, 32, 32, 'PrtSc'),
     (0, 64, 1, 4, 32, 32, 'ScrLk'),
     (0, 68, 1, 4, 32, 32, 'Pause'),
@@ -473,7 +479,7 @@ EXPECTED_LOCATOR_COLORS = {
     'key:FK10': '#b38600',
     'key:FK11': '#002bff',
     'key:FK12': '#ff8000',
-    'dwell': '#00d4ff',
+    'ctrl-space': '#00d4ff',
     'key:PRSC': '#ff0080',
     'key:SCLK': '#0059b3',
     'key:PAUS': '#b32d00',

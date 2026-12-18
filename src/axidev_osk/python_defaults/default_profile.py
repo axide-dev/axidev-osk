@@ -33,10 +33,10 @@ PROMPT_OPTS = {"overlay": OVERLAY, "default_close": False}
 
 # Where each button of the keyboard sits: row, column in quarter units, width
 # in key units, then a board position (whose key comes from the active layout)
-# or one of the profile's own buttons, "ghost" or "dwell".
+# or one of the profile's own buttons, "ghost" or "ctrl-space".
 SPOTS: list[tuple[int, int, float, str]] = [
     *[(row, column, width, position) for position, row, column, width in board.TKL],
-    (0, 64, 1.0, "dwell"),
+    (0, 64, 1.0, "ctrl-space"),
     (2, 54, 1.0, "ghost"),
 ]
 
@@ -75,8 +75,8 @@ def _key_node(spot: tuple[int, int, float, str], cell: dict[str, int]) -> axidev
     }
     if what == "ghost":
         return windows.ghost_button(KEYBOARD, {"id": "ghost", "visible": _ghost_offered, **placement})
-    if what == "dwell":
-        return _dwell_button(placement)
+    if what == "ctrl-space":
+        return _ctrl_space_button(placement)
     return keys.at(what, layouts.LAYOUTS, _layout, placement)
 
 
@@ -153,14 +153,26 @@ _theme = themes.chosen(_themes, lambda state: state.settings.theme)
 """A binding giving the theme in use."""
 
 
-def _dwell_button(placement: axidev_osk.Map) -> axidev_osk.Map:
-    enabled = _setting("dwell", "enabled")
+def _ctrl_space_button(placement: axidev_osk.Map) -> axidev_osk.Map:
+    """Ctrl+Space in one press, the shortcut many systems give voice dictation."""
 
-    def toggle(ctx: Any, event: Any) -> list[axidev_osk.Map]:
+    def ctrl_down(state: Any) -> bool:
+        return any(keys.key_down(state, name) for name in ("CtrlLeft", "CtrlRight"))
+
+    def press(ctx: Any, event: Any) -> list[axidev_osk.Map]:
         del event
-        return [axidev_osk.state.set("settings.dwell.enabled", not enabled(ctx.state))]
+        # A Ctrl already held, such as a latched one, does the work and stays held after the release.
+        mods = [] if ctrl_down(ctx.state) else ["Ctrl"]
+        return [axidev_osk.keyboard.down("Space", mods=mods, repeat=False)]
 
-    return axidev_osk.button(id="dwell", label="Dwell", style=std.lit(latched=enabled), on_release=toggle, **placement)
+    return axidev_osk.button(
+        id="ctrl-space",
+        label="Ctrl\nSpace",
+        style=std.lit(active=lambda state: ctrl_down(state) and keys.key_down(state, "Space")),
+        on_press=press,
+        on_release=lambda ctx, event: [axidev_osk.keyboard.up("Space")],
+        **placement,
+    )
 
 
 def _key_nodes() -> list[axidev_osk.Map]:
