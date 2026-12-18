@@ -90,6 +90,7 @@ def _explorer(engine: Engine, root: RootConfig, profile: ProfileConfig, names: K
         names=names,
         windows=windows,
         profiles=root.profiles,
+        stdio=root.stdio is not None,
     )
     return ProfileExplorer(
         profile,

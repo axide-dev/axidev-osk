@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
 from ..function_registry import FunctionRef, FunctionRegistry
-from ..messages import DataMap
+from ..messages import MESSAGE_FORMATS, DataMap
 from ..widget_properties import ENGINE_WIDGET_PROPERTIES
 from .models import ANCHORS, AlwaysOnTopWindowConfig, Anchor, ChromeConfig, OverlayConfig
 from .reader import ConfigError, ConfigReader, Resolver
@@ -243,10 +243,10 @@ class ProfileConfig:
     """One decoded profile.
 
     ``state`` holds the profile's own variable declarations, which reset when
-    it starts unless they are ``saved``. ``shared`` holds the root config's declarations, which every
-    profile shares and which survive a profile switch. ``check_depth`` is how
-    many units ``axidev-osk check`` lets differ from the start state when it
-    explores this profile; nothing else reads it.
+    it starts unless they are ``saved``. ``shared`` holds the root config's
+    declarations, which every profile shares and which survive a profile
+    switch. ``check_depth`` is how many units ``axidev-osk check`` lets differ
+    from the start state when it explores this profile; nothing else reads it.
     """
 
     id: str
@@ -273,11 +273,14 @@ class RootConfig:
     """Every decoded profile of a root config, and the one it starts with.
 
     With ``save_profile`` the app starts with the last profile used instead.
+    ``stdio`` is how messages travel on the app's standard input and output,
+    ``json`` or ``text``, or ``None`` to leave both alone.
     """
 
     active_profile: str
     profiles: Mapping[str, ProfileConfig]
     save_profile: bool = False
+    stdio: str | None = None
 
     @property
     def active(self) -> ProfileConfig:
@@ -317,6 +320,7 @@ class ConfigDecoder:
         profiles = reader.items("profiles")
         shared = _declarations(reader.raw("state", {}), "config.state")
         save_profile = reader.boolean("save_profile", False)
+        stdio = None if reader.raw("stdio", None) is None else reader.choice("stdio", MESSAGE_FORMATS)
         reader.finish()
         decoded: dict[str, ProfileConfig] = {}
         for name, value in profiles:
@@ -326,7 +330,7 @@ class ConfigDecoder:
             )
         if active not in decoded:
             raise ConfigError(f"config.active_profile names unknown profile {active!r}")
-        return RootConfig(active_profile=active, profiles=decoded, save_profile=save_profile)
+        return RootConfig(active_profile=active, profiles=decoded, save_profile=save_profile, stdio=stdio)
 
     def _decode_profile(
         self,

@@ -50,7 +50,7 @@ A feature starts in a profile. One that most profiles need is promoted to the st
 
 - `runtime/dispatcher.py`: the queue and `action.failed`.
 - `runtime/profile_runtime.py`: state actions, `state.changed`, `callback.failed`, and binding tracking.
-- `runtime/engine_messages.py`: messages the engine handles itself: keyboard, processes, logging, and observations.
+- `runtime/engine_messages.py`: messages the engine handles itself: keyboard, processes, stdio, logging, and observations.
 - `runtime/timers.py`: timers profiles start and cancel.
 - `runtime/app_messages.py`: messages the application runtime handles or sends, and `APP_ACTION_DECODERS`, the one table of its action decoders.
 - `runtime/names.py`: the fixed names events use for screen corners and mouse buttons, free of Qt.
