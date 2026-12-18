@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from axidev_osk.messages import RuntimeAction, RuntimeEvent
 from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.timers import TIMER_ELAPSED
-from support import RecordingBackend, make_test_engine, qt_app, start_test_profile
+from support import RecordingBackend, make_test_engine, qt_app, start_test_profile, wait_until
 
 
 class TestTimer:
@@ -33,10 +33,9 @@ class TestTimer:
     def test_a_timer_fires_once_after_its_delay_and_a_repeating_one_keeps_firing(self) -> None:
         self._send(axidev_osk.timer.start("once", 10))
         self._send(axidev_osk.timer.start("tick", 10, repeat=True))
-        QTest.qWait(80)
+        wait_until(lambda: "once" in self.fired and self.fired.count("tick") >= 3)
 
         assert self.fired.count("once") == 1
-        assert self.fired.count("tick") >= 3
 
     def test_cancelling_or_restarting_a_timer_replaces_what_was_scheduled(self) -> None:
         self._send(axidev_osk.timer.start("hide", 30))
