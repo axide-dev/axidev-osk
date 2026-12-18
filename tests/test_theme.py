@@ -147,15 +147,15 @@ class TestTheme:
         theme = AppTheme(app)
         colors = theme.system.colors()
         theme.apply(_decode({"palette": {"window": "#FF0000"}}).theme.initial)  # type: ignore[attr-defined]
-        reports: list[dict[str, str]] = []
-        theme.changed.connect(lambda: reports.append(theme.system.colors()))
+        # Noted at once: applications left by other tests answer the same event and set their own look.
+        reports: list[tuple[dict[str, str], str]] = []
+        theme.changed.connect(lambda: reports.append((theme.system.colors(), app.palette().window().color().name())))
 
-        # Qt sends this to every window when the desktop changes; the themes other tests left behind must not answer.
-        app.sendEvent(theme._watcher, QEvent(QEvent.Type.ThemeChange))
+        # What Qt sends when the desktop changes.
+        app.sendEvent(app.styleHints(), QEvent(QEvent.Type.ThemeChange))
         wait_until(lambda: reports)
 
-        assert reports == [colors]
-        assert app.palette().color(QPalette.ColorRole.Window) == QColor("#FF0000")
+        assert reports == [(colors, "#ff0000")]
 
     def test_a_palette_role_bound_to_none_is_absent_like_a_written_none(self) -> None:
         profile = _decode(

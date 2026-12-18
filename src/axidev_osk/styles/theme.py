@@ -15,15 +15,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette, QWindow
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
 from ..config.profile import PALETTE_ROLES, ThemeConfig
 
 _logger = logging.getLogger(__name__)
-
-_EMPTY_QSS = " "
-"""A stylesheet without rules, which Qt still counts as one."""
 
 
 def qt_enum_name(name: str) -> str:
@@ -93,7 +90,7 @@ class AppTheme(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(0)
         self._timer.timeout.connect(self._read_system)
-        self._watcher = _ThemeWatcher(self._timer)
+        app.styleHints().installEventFilter(self)
 
     @widgets_kept()
     def apply(self, theme: ThemeConfig) -> None:
@@ -111,12 +108,19 @@ class AppTheme(QObject):
         for role, color in theme.palette.items():
             palette.setColor(getattr(QPalette.ColorRole, qt_enum_name(role)), QColor(color))
         self._app.setPalette(palette)
-        # Qt puts the desktop's font back when the app goes from no stylesheet to one, and a widget
-        # keeps the font the app had when its stylesheet was set, so the font goes between the two.
-        if not self._app.styleSheet():
-            self._app.setStyleSheet(_EMPTY_QSS)
+        if theme.font is not None and theme.qss and not self._app.styleSheet():
+            # Qt puts the desktop's font back when the app gets its first stylesheet.
+            self._app.setStyleSheet(theme.qss)
+        # Before the stylesheet: a widget keeps the font the app had when its stylesheet was set.
         self._app.setFont(_font(theme) or self.system.font)
-        self._app.setStyleSheet(theme.qss or _EMPTY_QSS)
+        self._app.setStyleSheet(theme.qss)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Qt tells its style hints when the system's theme changes."""
+
+        if event.type() == QEvent.Type.ThemeChange:
+            self._timer.start()
+        return super().eventFilter(watched, event)
 
     @widgets_kept()
     def _read_system(self) -> None:
@@ -135,19 +139,6 @@ class AppTheme(QObject):
         if self._theme is not None:
             self.apply(self._theme)
         self.changed.emit()
-
-
-class _ThemeWatcher(QWindow):
-    """A window never shown: Qt tells windows, not the application, when the system's theme changes."""
-
-    def __init__(self, timer: QTimer) -> None:
-        super().__init__()
-        self._timer = timer
-
-    def event(self, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.ThemeChange:
-            self._timer.start()
-        return super().event(event)
 
 
 def _font(theme: ThemeConfig) -> QFont | None:
