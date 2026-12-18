@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex, TryLockError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SERVICE_NAME: &str = "org.axidev.OSK.LockScreen";
 const OBJECT_PATH: &str = "/org/axidev/OSK/LockScreen";
@@ -15,6 +15,12 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
+// KWin stops relaunching an input method that crashes five times with less than
+// 20 seconds between crashes, so a restart the user asks for waits until KWin
+// has forgotten the previous one.
+const RESTART_INTERVAL: Duration = Duration::from_secs(21);
+const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(500);
 // From Plasma 6.8 the lock screen's own Virtual Keyboard button calls KWin's
 // forceActivate, and KWin shows a mapped input-method panel once it is allowed.
 // The supervisor then prepares the panel itself while the screen is locked and
@@ -74,10 +80,38 @@ fn exec_python(root: &Path, arguments: impl IntoIterator<Item = OsString>) -> ! 
     process::exit(127);
 }
 
-fn is_lock_supervisor(arguments: &[OsString]) -> bool {
+fn is_internal(arguments: &[OsString], command: &str) -> bool {
     arguments.len() == 2
         && arguments[0] == OsStr::new("internal")
-        && arguments[1] == OsStr::new("plasma-lock-supervisor")
+        && arguments[1] == OsStr::new(command)
+}
+
+/// Sends `signal` to the child when its supervisor dies, so it never outlives it.
+fn die_with_supervisor(command: &mut Command, signal: libc::c_int) {
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, signal) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Lets the child save its state and release its keys, then kills it if it does not answer.
+fn stop_child(child: &mut Child) {
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while Instant::now() < deadline {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 struct Worker {
@@ -95,16 +129,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
 
-        // The worker must not survive its supervisor after KWin stops or replaces
-        // the configured input-method process.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        die_with_supervisor(&mut command, libc::SIGKILL);
 
         let mut child = command
             .spawn()
@@ -206,6 +231,39 @@ impl LockScreenService {
         if let Err(error) = result {
             recover_through_kwin(&error);
         }
+    }
+
+    /// Replaces the keyboard even when it no longer answers. A command still
+    /// waiting on such a worker times out first, and recovers through KWin itself.
+    fn restart(&self) -> ! {
+        if let Ok(mut worker) = self.worker.lock() {
+            stop_child(&mut worker.child);
+        }
+        relaunch_through_kwin()
+    }
+}
+
+/// Says when the keyboard has to restart: each time KWin deactivates it, at
+/// most once per `RESTART_INTERVAL`. The Virtual Keyboard button deactivates
+/// the input method, so it gives the user a fresh keyboard whatever state the
+/// old one was stuck in. KWin reports a text field losing focus the same way.
+struct RestartOnDeactivation {
+    started: Instant,
+    active: bool,
+}
+
+impl RestartOnDeactivation {
+    fn new(started: Instant) -> Self {
+        Self {
+            started,
+            active: false,
+        }
+    }
+
+    fn due(&mut self, active: bool, now: Instant) -> bool {
+        let deactivated = self.active && !active;
+        self.active = active;
+        deactivated && now.duration_since(self.started) >= RESTART_INTERVAL
     }
 }
 
@@ -321,6 +379,7 @@ fn watch_signal(
     interface: &'static str,
     member: &'static str,
     wake: mpsc::Sender<()>,
+    ended: impl FnOnce(&str) + Send + 'static,
 ) -> Result<(), String> {
     // Matched by interface and member, not sender, so the watch holds even
     // when the service registers its name after the supervisor starts.
@@ -338,7 +397,7 @@ fn watch_signal(
                 break;
             }
         }
-        recover_through_kwin(&format!("D-Bus watch of {interface}.{member} ended"));
+        ended(&format!("D-Bus watch of {interface}.{member} ended"));
     });
     Ok(())
 }
@@ -346,6 +405,7 @@ fn watch_signal(
 fn follow_kwin_input_method(
     connection: &zbus::blocking::Connection,
     service: LockScreenService,
+    started: Instant,
 ) -> Result<(), String> {
     let (wake, woken) = mpsc::channel();
     watch_signal(
@@ -353,17 +413,26 @@ fn follow_kwin_input_method(
         KWIN_VIRTUAL_KEYBOARD_INTERFACE,
         "activeChanged",
         wake.clone(),
+        |error| recover_through_kwin(error),
     )?;
-    watch_signal(connection, SCREEN_SAVER_INTERFACE, "ActiveChanged", wake)?;
+    watch_signal(
+        connection,
+        SCREEN_SAVER_INTERFACE,
+        "ActiveChanged",
+        wake,
+        |error| recover_through_kwin(error),
+    )?;
     let connection = connection.clone();
     thread::spawn(move || {
         let mut follower = PanelFollower::new();
+        let mut restart = RestartOnDeactivation::new(started);
         loop {
-            follower.follow(
-                &service,
-                input_method_active(&connection),
-                screen_locked(&connection),
-            );
+            let active = input_method_active(&connection);
+            let locked = screen_locked(&connection);
+            if restart.due(active, Instant::now()) && locked {
+                service.restart();
+            }
+            follower.follow(&service, active, locked);
             if woken.recv().is_err() {
                 break;
             }
@@ -396,10 +465,81 @@ fn recover_through_kwin(error: &str) -> ! {
     process::abort();
 }
 
+/// Ends this process the way KWin relaunches from: killed by a signal. SIGKILL
+/// leaves no core dump, because nothing went wrong in the supervisor.
+fn relaunch_through_kwin() -> ! {
+    eprintln!("axidev-osk: restarting the keyboard through KWin");
+    unsafe {
+        libc::raise(libc::SIGKILL);
+    }
+    process::abort();
+}
+
+/// Returns once KWin deactivates the input method and a restart is due, or
+/// with the reason that can no longer happen.
+fn wait_for_restart(started: Instant) -> Result<(), String> {
+    let connection = zbus::blocking::Connection::session()
+        .map_err(|error| format!("cannot connect to the session bus: {error}"))?;
+    let (wake, woken) = mpsc::channel();
+    watch_signal(
+        &connection,
+        KWIN_VIRTUAL_KEYBOARD_INTERFACE,
+        "activeChanged",
+        wake,
+        |error| eprintln!("axidev-osk: {error}"),
+    )?;
+    let mut restart = RestartOnDeactivation::new(started);
+    while !restart.due(input_method_active(&connection), Instant::now()) {
+        woken
+            .recv()
+            .map_err(|_| "KWin's input method is no longer watched".to_string())?;
+    }
+    Ok(())
+}
+
+/// Runs the login screen's keyboard, and replaces it when KWin deactivates it.
+/// Without a session bus the keyboard still runs, only without that restart.
+fn run_login_supervisor(root: &Path) -> Result<(), String> {
+    let started = Instant::now();
+    let mut command = python_command(root);
+    command.args(["internal", "plasma-login-worker"]);
+    die_with_supervisor(&mut command, libc::SIGTERM);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start the login-screen keyboard: {error}"))?;
+    let (sender, restart) = mpsc::channel();
+    thread::spawn(move || match wait_for_restart(started) {
+        Ok(()) => {
+            let _ = sender.send(());
+        }
+        Err(error) => eprintln!("axidev-osk: the keyboard button cannot restart it: {error}"),
+    });
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("cannot inspect the login-screen keyboard: {error}"))?
+        {
+            match status.code() {
+                Some(code) => process::exit(code),
+                None => relaunch_through_kwin(),
+            }
+        }
+        match restart.recv_timeout(CHILD_POLL_INTERVAL) {
+            Ok(()) => {
+                stop_child(&mut child);
+                relaunch_through_kwin();
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(CHILD_POLL_INTERVAL),
+        }
+    }
+}
+
 fn run_lock_supervisor(root: &Path) -> Result<(), String> {
     if env::var_os("WAYLAND_SOCKET").is_none() {
         return Err("KWin did not provide WAYLAND_SOCKET".to_string());
     }
+    let started = Instant::now();
     let native_keyboard_button = plasma_has_native_keyboard_button();
     let worker = Arc::new(Mutex::new(Worker::start(root)?));
     let interface = LockScreenService {
@@ -419,6 +559,7 @@ fn run_lock_supervisor(root: &Path) -> Result<(), String> {
             LockScreenService {
                 worker: Arc::clone(&worker),
             },
+            started,
         )?;
     }
 
@@ -441,8 +582,13 @@ fn run_lock_supervisor(root: &Path) -> Result<(), String> {
 fn main() {
     let root = payload_root();
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
-    if is_lock_supervisor(&arguments) {
+    if is_internal(&arguments, "plasma-lock-supervisor") {
         if let Err(error) = run_lock_supervisor(&root) {
+            recover_through_kwin(&error);
+        }
+    }
+    if is_internal(&arguments, "plasma-login-worker") {
+        if let Err(error) = run_login_supervisor(&root) {
             recover_through_kwin(&error);
         }
     }
@@ -480,17 +626,55 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn only_private_plasma_lock_command_starts_supervisor() {
-        assert!(is_lock_supervisor(&[
-            OsString::from("internal"),
-            OsString::from("plasma-lock-supervisor"),
-        ]));
-        assert!(!is_lock_supervisor(&[]));
-        assert!(!is_lock_supervisor(&[OsString::from("--help")]));
-        assert!(!is_lock_supervisor(&[
-            OsString::from("internal"),
-            OsString::from("plasma-lock-worker"),
-        ]));
+    fn only_the_exact_internal_command_starts_a_supervisor() {
+        let arguments = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+        let lock = "plasma-lock-supervisor";
+        assert!(is_internal(&arguments(&["internal", lock]), lock));
+        assert!(!is_internal(&arguments(&[]), lock));
+        assert!(!is_internal(&arguments(&["--help"]), lock));
+        assert!(!is_internal(
+            &arguments(&["internal", "plasma-lock-worker"]),
+            lock
+        ));
+    }
+
+    #[test]
+    fn turning_the_keyboard_off_restarts_it_without_exhausting_kwin() {
+        let started = Instant::now();
+        let after = |seconds| started + Duration::from_secs(seconds);
+        let mut restart = RestartOnDeactivation::new(started);
+
+        // Inactive from the start: nothing was turned off.
+        assert!(!restart.due(false, after(30)));
+        assert!(!restart.due(true, after(31)));
+        assert!(restart.due(false, after(32)));
+
+        // KWin still counts the crash that started this keyboard.
+        let mut restart = RestartOnDeactivation::new(started);
+        assert!(!restart.due(true, after(1)));
+        assert!(!restart.due(false, after(20)));
+        assert!(!restart.due(true, after(22)));
+        assert!(restart.due(false, after(23)));
+    }
+
+    #[test]
+    fn a_child_that_ignores_the_request_to_stop_is_killed() {
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "trap '' TERM; echo ready; while :; do sleep 0.1; done",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+
+        stop_child(&mut child);
+
+        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[test]
