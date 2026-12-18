@@ -49,13 +49,13 @@ def merge_style(base: Any, extra: Any) -> axidev_osk.Map:
     if first is not None and second is not None:
 
         def properties(state: Any) -> dict[str, Any]:
-            return {**_resolve(first, state), **_resolve(second, state)}
+            return {**resolve(first, state), **resolve(second, state)}
 
         merged["properties"] = properties
     return merged
 
 
-def _resolve(value: Any, state: Any) -> Any:
+def resolve(value: Any, state: Any) -> Any:
     """A value, or what a binding returns for ``state``."""
 
     return value(state) if callable(value) else value

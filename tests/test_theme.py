@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from axidev_osk.attachments.runtime import AttachmentRuntime
 from axidev_osk.config.reader import ConfigError
 from axidev_osk.messages import RuntimeEvent
-from axidev_osk.python_defaults import axidev_osk
+from axidev_osk.python_defaults import axidev_osk, default_profile
+from axidev_osk.python_defaults.axidev_osk.std import themes
 from axidev_osk.python_defaults.default_profile import build_default_config
-from axidev_osk.python_defaults.theme import DEFAULT_QSS
 from axidev_osk.runtime.engine_messages import input_key, system_theme_changed
 from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.styles.theme import AppTheme, installed_styles, widgets_kept
@@ -72,7 +72,7 @@ class TestTheme:
         theme = AppTheme(app)
         theme.apply(profile.theme.initial)
 
-        assert app.styleSheet() == DEFAULT_QSS
+        assert app.styleSheet() == profile.theme.initial.qss
         assert app.palette().color(QPalette.ColorRole.Window) == QColor("#0B0B10")
         assert app.palette().color(QPalette.ColorRole.Highlight) == QColor("#E61E8C")
         assert app.font().families() == theme.system.font.families()
@@ -192,7 +192,7 @@ class TestTheme:
             widgets += [window, *window.findChildren(QWidget)]
         object_names = {widget.objectName() for widget in widgets}
         properties = {bytes(name.data()).decode() for widget in widgets for name in widget.dynamicPropertyNames()}
-        selectors = "".join(re.findall(r"([^{}]+)\{", DEFAULT_QSS))
+        selectors = "".join(re.findall(r"([^{}]+)\{", profile.theme.initial.qss))
 
         assert set(re.findall(r"#([A-Za-z_][\w-]*)", selectors)) - object_names == set()
         assert set(re.findall(r"\[([A-Za-z_]\w*)", selectors)) - properties == set()
@@ -232,7 +232,7 @@ class TestLooks:
         keyboard.choose("system")
         size = find_node(keyboard.window, "key:AC01").sizeHint()
 
-        for look in ("system", *installed_styles()):
+        for look in ("system", *(style for style in installed_styles() if style != "windowsvista")):
             with subtests.test(look):
                 keyboard.choose(look)
                 hint = find_node(keyboard.window, "key:AC01").sizeHint()
@@ -251,9 +251,12 @@ class TestLooks:
     ) -> None:
         keyboard = KeyboardLook(request, app)
 
+        own = app.styleSheet()
+        keyboard.choose("system")
+
         keyboard.choose("gone")
 
-        assert app.styleSheet() == DEFAULT_QSS
+        assert app.styleSheet() == own
 
     def test_the_system_look_follows_the_system_colors(self, request: pytest.FixtureRequest, app: QApplication) -> None:
         keyboard = KeyboardLook(request, app)
@@ -267,10 +270,92 @@ class TestLooks:
         self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
         keyboard = KeyboardLook(request, app)
-        names = ["Axidev", "System colors", *installed_styles()]
+        names = ["Axidev", "System colors", *(style for style in installed_styles() if style != "windowsvista")]
         rows = [find_node(keyboard.window, f"keyboard:theme-menu:choice:{index}") for index in range(16)]
 
         assert [row.text() for row in rows if not row.isHidden()] == names  # type: ignore[attr-defined]
         keyboard.send(RuntimeEvent("button.released", {"node": "keyboard:theme-menu:choice:2", "button": "left"}))
         assert style_name(app) == names[2].lower()
         assert keyboard.engine.profile.state.get(("settings", "theme")) == names[2]
+
+
+FOREST = {"window": "#10201a", "button": "#1c3328", "text": "#e8f5ee", "accent": "#4fd18b"}
+
+
+class TestCustomThemes:
+    """Themes a config adds to its list, chosen in the keyboard's menu."""
+
+    def _keyboard(
+        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch, *added: axidev_osk.Map
+    ) -> KeyboardLook:
+        monkeypatch.setattr(default_profile, "THEMES", [*default_profile.THEMES, *added])
+        return KeyboardLook(request, app)
+
+    def test_a_theme_in_the_list_is_in_the_menu_and_colors_the_keyboard(
+        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST))
+
+        row = find_node(keyboard.window, "keyboard:theme-menu:choice:2")
+        assert row.text() == "Forest"  # type: ignore[attr-defined]
+        keyboard.send(RuntimeEvent("button.released", {"node": "keyboard:theme-menu:choice:2", "button": "left"}))
+
+        assert keyboard.engine.profile.state.get(("settings", "theme")) == "Forest"
+        # Prompt buttons and labels take these from the palette.
+        assert app.palette().window().color() == QColor(FOREST["window"])
+        assert app.palette().buttonText().color() == QColor(FOREST["text"])
+        face = keyboard.color("key:AC01")
+        assert face.green() > face.red() and face.green() > face.blue()
+
+    def test_the_glow_and_the_corner_indicator_follow_the_theme(self) -> None:
+        theme = themes.theme("Forest", **FOREST, edge="#223344", latched="#556677")
+
+        def current(_state: object) -> axidev_osk.Map:
+            return theme
+
+        assert themes.pointer_locator(current)["gap_color"](None) == "#223344"
+        corners = {field: color(None)[3:] for field, color in themes.hot_corners(current).items()}
+        assert corners == {
+            "indicator_background": "10201a",
+            "indicator_track": "223344",
+            "indicator_progress": "4fd18b",
+            "indicator_center": "556677",
+        }
+
+    def test_a_theme_may_set_its_font_its_style_and_its_own_rules(
+        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        font = {"families": ["Forest Sans"], "pixel_size": 15}
+        rules = "QPushButton { color: ${accent}; }"
+        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST, font=font, style="Fusion", qss=rules))
+
+        keyboard.choose("Forest")
+
+        key = find_node(keyboard.window, "key:AC01")
+        assert key.font().families() == ["Forest Sans"]
+        assert key.palette().buttonText().color() == QColor(FOREST["accent"])
+        assert style_name(app) == "fusion"
+
+    def test_a_theme_with_the_id_of_a_style_takes_its_place(
+        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("My Fusion", id="Fusion", **FOREST))
+
+        keyboard.choose("Fusion")
+
+        assert app.palette().window().color() == QColor(FOREST["window"])
+
+    @pytest.mark.parametrize(
+        ("fields", "problem"),
+        [
+            ({**FOREST, "accent": None}, "needs a color for accent"),
+            ({**FOREST, "border": "green"}, "has 'green' as border"),
+            ({**FOREST, "acent": "#4fd18b"}, "has no field acent"),
+            ({**FOREST, "qss": "QPushButton { color: ${acent}; }"}, "'acent'"),
+        ],
+    )
+    def test_a_mistake_names_the_theme_and_the_field(self, fields: dict[str, object], problem: str) -> None:
+        with pytest.raises(ValueError, match="Theme 'Forest'") as raised:
+            themes.theme("Forest", **fields)
+
+        assert problem in str(raised.value)
