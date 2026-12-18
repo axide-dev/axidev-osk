@@ -41,7 +41,7 @@
 
           axidev-osk = python.pkgs.buildPythonApplication {
             pname = "axidev-osk";
-            version = "0.19.0";
+            version = "0.20.0";
             pyproject = true;
             src = self;
 
