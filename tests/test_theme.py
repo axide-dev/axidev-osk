@@ -353,15 +353,17 @@ class TestCustomThemes:
     """Themes a config adds to its list, chosen in the keyboard's menu."""
 
     def _keyboard(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch, *added: dict[str, Any]
+        self, request: pytest.FixtureRequest, app: QApplication, *added: dict[str, Any]
     ) -> KeyboardLook:
-        monkeypatch.setattr(default_profile, "THEMES", [*default_profile.THEMES, *added])
+        listed = default_profile.THEMES
+        request.addfinalizer(lambda: setattr(default_profile, "THEMES", listed))
+        default_profile.THEMES = [*listed, *added]
         return KeyboardLook(request, app)
 
     def test_a_theme_in_the_list_is_in_the_menu_and_colors_the_keyboard(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST))
+        keyboard = self._keyboard(request, app, themes.theme("Forest", **FOREST))
 
         row = find_node(keyboard.window, "keyboard:theme-menu:choice:2")
         assert row.text() == "Forest"  # type: ignore[attr-defined]
@@ -399,11 +401,11 @@ class TestCustomThemes:
         assert looks[0]["window"] == FOREST["window"]
 
     def test_a_theme_may_set_its_font_its_style_and_its_own_rules(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
         font = {"families": ["Forest Sans"], "pixel_size": 15}
         rules = "QPushButton { color: ${accent}; }"
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("Forest", **FOREST, font=font, style="Fusion", qss=rules))
+        keyboard = self._keyboard(request, app, themes.theme("Forest", **FOREST, font=font, style="Fusion", qss=rules))
 
         keyboard.choose("Forest")
 
@@ -413,9 +415,9 @@ class TestCustomThemes:
         assert style_name(app) == "fusion"
 
     def test_a_theme_with_the_id_of_a_style_takes_its_place(
-        self, request: pytest.FixtureRequest, app: QApplication, monkeypatch: pytest.MonkeyPatch
+        self, request: pytest.FixtureRequest, app: QApplication
     ) -> None:
-        keyboard = self._keyboard(request, app, monkeypatch, themes.theme("My Fusion", id="Fusion", **FOREST))
+        keyboard = self._keyboard(request, app, themes.theme("My Fusion", id="Fusion", **FOREST))
 
         keyboard.choose("Fusion")
 
