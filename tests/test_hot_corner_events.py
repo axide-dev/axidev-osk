@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import time
-import unittest
+from collections.abc import Iterator
 from unittest.mock import patch
 
+import pytest
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication
 
 from axidev_osk.hot_corner.controller import HotCornerWindowToggleController, ScreenCorner
 from axidev_osk.hot_corner.service import HotCornerService
@@ -13,7 +13,7 @@ from axidev_osk.messages import MessageResult
 from axidev_osk.runtime.app_messages import HOT_CORNER_TRIGGERED, HotCornerTriggeredArguments
 from axidev_osk.runtime.engine_messages import display_configuration_changed
 from axidev_osk.windows.overlay.always_on_top import OverlayBackend
-from support import RecordingBackend, hot_corner_config, make_test_engine
+from support import RecordingBackend, hot_corner_config, make_test_engine, qt_app
 
 
 class FakeOverlayController:
@@ -43,17 +43,13 @@ class FakeOverlayController:
         return None
 
 
-class HotCornerEventTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.app.closeAllWindows()
-        cls.app.processEvents()
-        cls.app.quit()
-        cls.app.processEvents()
+class TestHotCornerEvent:
+    @pytest.fixture(autouse=True)
+    def _app(self) -> Iterator[None]:
+        self.app = qt_app()
+        yield
+        self.app.closeAllWindows()
+        self.app.processEvents()
 
     def test_dwell_completion_emits_hot_corner_triggered(self) -> None:
         engine = make_test_engine(RecordingBackend())
@@ -83,18 +79,18 @@ class HotCornerEventTests(unittest.TestCase):
                 controller._poll_active_sensor()
                 controller._poll_active_sensor()
 
-            self.assertEqual(events, [HotCornerTriggeredArguments(corner="bottom_left")])
+            assert events == [HotCornerTriggeredArguments(corner="bottom_left")]
         finally:
             controller.stop()
             controller._indicator.close()
 
 
-    def test_reaching_and_leaving_a_corner_is_reported_and_the_built_in_trigger_can_be_turned_off(self) -> None:
+    def test_reaching_and_leaving_a_corner_is_reported_and_the_built_in_trigger_can_be_turned_off(self, subtests: pytest.Subtests) -> None:
         for fires_on_rest, expected in (
             (True, ["hot_corner.entered", "hot_corner.triggered", "hot_corner.left"]),
             (False, ["hot_corner.entered", "hot_corner.left"]),
         ):
-            with self.subTest(fires_on_rest=fires_on_rest):
+            with subtests.test(fires_on_rest=fires_on_rest):
                 engine = make_test_engine(RecordingBackend())
                 events: list[str] = []
                 for name in ("hot_corner.entered", "hot_corner.left", HOT_CORNER_TRIGGERED):
@@ -118,13 +114,13 @@ class HotCornerEventTests(unittest.TestCase):
                         controller._sensor_left(handle)
                     engine.dispatcher.process_pending()
 
-                    self.assertEqual(events, expected)
+                    assert events == expected
                 finally:
                     controller.stop()
                     controller._indicator.close()
 
 
-class HotCornerServiceTests(unittest.TestCase):
+class TestHotCornerService:
     def test_disabled_corners_build_no_sensors(self) -> None:
         engine = make_test_engine(RecordingBackend())
         service = HotCornerService()
@@ -136,9 +132,9 @@ class HotCornerServiceTests(unittest.TestCase):
 
         controller_type.assert_not_called()
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+    @pytest.fixture(autouse=True)
+    def _app(self) -> None:
+        self.app = qt_app()
 
     def test_start_without_configuration_builds_no_controller(self) -> None:
         engine = make_test_engine(RecordingBackend())
@@ -185,10 +181,6 @@ class HotCornerServiceTests(unittest.TestCase):
             service.stop()
             engine.dispatcher.dispatch(display_configuration_changed([]))
 
-        self.assertEqual([call.kwargs["config"].dwell_ms for call in controller_type.call_args_list], [150, 300])
-        self.assertEqual(controller_type.return_value.stop.call_count, 2)
+        assert [call.kwargs["config"].dwell_ms for call in controller_type.call_args_list] == [150, 300]
+        assert controller_type.return_value.stop.call_count == 2
         controller_type.return_value.refresh_screen_configuration.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()

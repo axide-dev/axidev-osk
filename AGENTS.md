@@ -89,10 +89,10 @@ A profile change. Edit `python_defaults/default_profile.py`. If you change the d
 
 ## Checks
 
-Run these before pushing:
+Run these before pushing. `python -m pip install -e ".[test]"` installs pytest, and the key name tests need the vendored `axidev_io` to be importable:
 
 ```text
-QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m unittest discover -s tests
+QT_QPA_PLATFORM=offscreen python -m pytest
 python -m flake8 --select=F,E9,W6 src
 python -m pyright
 ```

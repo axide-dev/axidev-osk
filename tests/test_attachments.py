@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import unittest
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QGuiApplication
 
@@ -13,7 +13,7 @@ from axidev_osk.hot_corner.controller import HotCornerWindowToggleController, Sc
 from axidev_osk.messages import DataMap
 from axidev_osk.python_defaults import axidev_osk
 from axidev_osk.runtime.profile_runtime import CALLBACK_FAILED, state_set
-from support import HOT_CORNER_COLORS, RecordingBackend, hot_corner_config, make_test_engine, qt_app
+from support import HOT_CORNER_COLORS, RecordingBackend, expect_logs, hot_corner_config, make_test_engine, qt_app
 
 
 class FakeHotCornerOverlay:
@@ -106,8 +106,8 @@ class AttachmentHarness:
         self.runtime.start(self.profile)
 
 
-class DecodeTests(unittest.TestCase):
-    def test_options_are_validated_with_their_config_path(self) -> None:
+class TestDecode:
+    def test_options_are_validated_with_their_config_path(self, subtests: pytest.Subtests) -> None:
         qt_app()
         engine = make_test_engine(RecordingBackend())
         cases = {
@@ -119,11 +119,11 @@ class DecodeTests(unittest.TestCase):
             "gap_color is required": axidev_osk.pointer_locator(id="l", window="pad"),
         }
         for message, attachment in cases.items():
-            with self.subTest(message), self.assertRaisesRegex(ConfigError, message):
+            with subtests.test(message), pytest.raises(ConfigError, match=message):
                 engine.decoder().decode_config(_root([attachment])).active
 
 
-    def test_references_and_limits_are_checked_at_load_in_every_profile(self) -> None:
+    def test_references_and_limits_are_checked_at_load_in_every_profile(self, subtests: pytest.Subtests) -> None:
         qt_app()
         engine = make_test_engine(RecordingBackend())
         cases = {
@@ -141,7 +141,7 @@ class DecodeTests(unittest.TestCase):
         for message, attachments in cases.items():
             spare = _root(attachments)["profiles"]["p"]
             root = axidev_osk.config(active_profile="ok", profiles={"ok": _root([])["profiles"]["p"], "spare": spare})
-            with self.subTest(message), self.assertRaisesRegex(ConfigError, rf"config.profiles.spare.attachments\[\d\].*{message}"):
+            with subtests.test(message), pytest.raises(ConfigError, match=rf"config.profiles.spare.attachments\[\d\].*{message}"):
                 engine.decoder().decode_config(root).active
 
     def test_pointer_locators_have_no_limit(self) -> None:
@@ -149,10 +149,10 @@ class DecodeTests(unittest.TestCase):
         engine = make_test_engine(RecordingBackend())
         locators = [axidev_osk.pointer_locator(id=name, window="pad", gap_color="#242424") for name in ("a", "b")]
 
-        self.assertEqual(len(engine.decoder().decode_config(_root(locators)).active.attachments), 2)
+        assert len(engine.decoder().decode_config(_root(locators)).active.attachments) == 2
 
 
-class AttachmentRuntimeTests(unittest.TestCase):
+class TestAttachmentRuntime:
     def test_dwell_options_follow_the_state_they_are_bound_to(self) -> None:
         harness = AttachmentHarness(
             [axidev_osk.dwell(id="d", window="pad", enabled=lambda s: s.dwell_on, delay_ms=lambda s: s.delay)],
@@ -162,13 +162,10 @@ class AttachmentRuntimeTests(unittest.TestCase):
 
         harness.engine.dispatcher.dispatch(state_set("dwell_on", False), state_set("delay", 500))
 
-        self.assertEqual(
-            [(config.enabled, config.delay_ms) for config in harness.windows["pad"].dwell],
-            [(True, 300), (False, 500)],
-        )
+        assert [(config.enabled, config.delay_ms) for config in harness.windows["pad"].dwell] == [(True, 300), (False, 500)]
         installed = harness.runtime.for_window("pad").dwell
         assert installed is not None
-        self.assertEqual((installed.enabled, installed.delay_ms), (False, 500))
+        assert (installed.enabled, installed.delay_ms) == (False, 500)
 
     def test_an_invalid_bound_option_is_reported_and_the_last_options_stay(self) -> None:
         harness = AttachmentHarness(
@@ -181,8 +178,8 @@ class AttachmentRuntimeTests(unittest.TestCase):
 
         installed = harness.runtime.for_window("pad").dwell
         assert installed is not None
-        self.assertEqual(installed.delay_ms, 300)
-        self.assertEqual([failure["source"] for failure in harness.failures], ["attachment:d"])
+        assert installed.delay_ms == 300
+        assert [failure["source"] for failure in harness.failures] == ["attachment:d"]
 
     def test_hot_corners_and_panel_are_configured(self) -> None:
         harness = AttachmentHarness(
@@ -194,47 +191,47 @@ class AttachmentRuntimeTests(unittest.TestCase):
         harness.start()
 
         settings, corners = harness.hot_corners.configured[0]
-        self.assertEqual((settings.dwell_ms, corners), (150, frozenset({"top_left", "bottom_right"})))
-        self.assertEqual(harness.runtime.secure_input_panel_window, "pad")
+        assert (settings.dwell_ms, corners) == (150, frozenset({"top_left", "bottom_right"}))
+        assert harness.runtime.secure_input_panel_window == "pad"
 
-    def test_an_attachment_whose_service_is_missing_is_logged_and_the_others_still_apply(self) -> None:
+    def test_an_attachment_whose_service_is_missing_is_logged_and_the_others_still_apply(self, caplog: pytest.LogCaptureFixture) -> None:
         harness = AttachmentHarness(
             [axidev_osk.hot_corners(id="hc", **HOT_CORNER_COLORS), axidev_osk.dwell(id="d", window="pad", delay_ms=250)],
             hot_corner_service=False,
         )
 
-        with self.assertLogs("axidev_osk.attachments.runtime", level="WARNING") as logs:
+        with expect_logs(caplog, "WARNING", "axidev_osk.attachments.runtime") as logs:
             harness.start()
 
-        self.assertIn("'hc' does nothing", logs.output[0])
-        self.assertEqual([config.delay_ms for config in harness.windows["pad"].dwell], [250])
+        assert "'hc' does nothing" in logs[0]
+        assert [config.delay_ms for config in harness.windows["pad"].dwell] == [250]
 
-    def test_starting_while_attachments_still_run_raises(self) -> None:
+    def test_starting_while_attachments_still_run_raises(self, subtests: pytest.Subtests, caplog: pytest.LogCaptureFixture) -> None:
         # The second profile's only attachment is unavailable, so it binds nothing, yet it still runs.
         for attachments, service in (([axidev_osk.dwell(id="d", window="pad")], True), ([axidev_osk.hot_corners(id="hc", **HOT_CORNER_COLORS)], False)):
-            with self.subTest(service=service):
+            with subtests.test(service=service):
                 harness = AttachmentHarness(attachments, hot_corner_service=service)
                 if service:
                     harness.start()
                 else:
-                    with self.assertLogs("axidev_osk.attachments.runtime", level="WARNING"):
+                    with expect_logs(caplog, "WARNING", "axidev_osk.attachments.runtime"):
                         harness.start()
 
-                with self.assertRaisesRegex(RuntimeError, "still running"):
+                with pytest.raises(RuntimeError, match="still running"):
                     harness.runtime.start(harness.profile)
 
     def test_stopping_turns_hot_corners_off_until_a_profile_with_them_starts(self) -> None:
         harness = AttachmentHarness([axidev_osk.hot_corners(id="hc", **HOT_CORNER_COLORS)])
         harness.start()
-        self.assertIsNotNone(harness.hot_corners.active)
+        assert harness.hot_corners.active is not None
 
         harness.runtime.stop()
         harness.runtime.start(harness.engine.decoder().decode_config(_root([])).active)
 
-        self.assertIsNone(harness.hot_corners.active)
+        assert harness.hot_corners.active is None
 
 
-class HotCornerFilterTests(unittest.TestCase):
+class TestHotCornerFilter:
     def test_controller_creates_sensors_only_for_configured_corners(self) -> None:
         qt_app()
         screen = QGuiApplication.primaryScreen()
@@ -245,8 +242,4 @@ class HotCornerFilterTests(unittest.TestCase):
             controller = HotCornerWindowToggleController(engine.dispatcher, config=hot_corner_config(), corners=frozenset({"top_left"}))
             handles = controller._create_sensor_handles([screen])
 
-        self.assertEqual([handle.corner for handle in handles], [ScreenCorner.TOP_LEFT])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert [handle.corner for handle in handles] == [ScreenCorner.TOP_LEFT]

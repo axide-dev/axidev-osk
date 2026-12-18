@@ -3,26 +3,27 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+import pytest
+
 from axidev_osk.cli import linux, linux_greeter
-from fake_programs import FakePrograms
+from fake_programs import FakePrograms, runs_fake_programs
 
 
-class GreeterParserTests(unittest.TestCase):
+class TestGreeterParser:
     def test_public_commands_match_existing_command_shape(self) -> None:
         parser = argparse.ArgumentParser()
         linux.register_commands(parser)
 
         namespace = parser.parse_args(["setup-greeter", "--manager", "plasma-login"])
 
-        self.assertEqual(namespace.action, "setup")
-        self.assertEqual(namespace.resource, "greeter")
-        self.assertEqual(namespace.manager, "plasma-login")
+        assert namespace.action == "setup"
+        assert namespace.resource == "greeter"
+        assert namespace.manager == "plasma-login"
 
     def test_selector_uses_arrow_keys(self) -> None:
         keys = iter(("down", "down", "enter"))
@@ -34,15 +35,15 @@ class GreeterParserTests(unittest.TestCase):
             output=output,
         )
 
-        self.assertEqual(selected, "greetd")
-        self.assertIn("Plasma Login Manager", output.getvalue())
+        assert selected == "greetd"
+        assert "Plasma Login Manager" in output.getvalue()
 
     def test_selector_requires_flag_without_terminal(self) -> None:
-        with self.assertRaisesRegex(linux.LinuxSetupError, "--manager"):
+        with pytest.raises(linux.LinuxSetupError, match="--manager"):
             linux_greeter._select_manager(["greetd"], output=io.StringIO())
 
 
-class GreetdConfigTests(unittest.TestCase):
+class TestGreetdConfig:
     CONFIG = (
         "# keep this comment\n"
         "[terminal]\n"
@@ -55,17 +56,14 @@ class GreetdConfigTests(unittest.TestCase):
     def test_parse_returns_exact_command_line(self) -> None:
         parsed = linux_greeter._parse_greetd_config(self.CONFIG)
 
-        self.assertEqual(parsed.account, "greeter")
-        self.assertEqual(parsed.command, "dbus-run-session compositor -- greeter")
-        self.assertEqual(
-            parsed.original_line,
-            'command = "dbus-run-session compositor -- greeter" # keep this too\n',
-        )
+        assert parsed.account == "greeter"
+        assert parsed.command == "dbus-run-session compositor -- greeter"
+        assert parsed.original_line == 'command = "dbus-run-session compositor -- greeter" # keep this too\n'
 
     def test_multiline_command_is_rejected(self) -> None:
         config = '[default_session]\ncommand = """greeter"""\nuser = "greeter"\n'
 
-        with self.assertRaisesRegex(linux.LinuxSetupError, "one-line"):
+        with pytest.raises(linux.LinuxSetupError, match="one-line"):
             linux_greeter._parse_greetd_config(config)
 
     def test_install_and_remove_restore_exact_config(self) -> None:
@@ -98,18 +96,12 @@ class GreetdConfigTests(unittest.TestCase):
                     details,
                 )
                 state = json.loads(state_path.read_text(encoding="utf-8"))
-                self.assertNotIn("line_index", state)
-                self.assertEqual(
-                    linux_greeter._parse_greetd_config(config.read_text(encoding="utf-8")).command,
-                    linux_greeter.MANAGED_GREETD_COMMAND,
-                )
+                assert "line_index" not in state
+                assert linux_greeter._parse_greetd_config(config.read_text(encoding="utf-8")).command == linux_greeter.MANAGED_GREETD_COMMAND
                 managed = config.read_text(encoding="utf-8")
-                self.assertIn(linux_greeter.MANAGED_GREETD_COMMENT, managed)
+                assert linux_greeter.MANAGED_GREETD_COMMENT in managed
                 managed_config = linux_greeter._parse_greetd_config(managed)
-                self.assertLess(
-                    managed.index(linux_greeter.MANAGED_GREETD_COMMENT),
-                    managed.index(managed_config.original_line),
-                )
+                assert managed.index(linux_greeter.MANAGED_GREETD_COMMENT) < managed.index(managed_config.original_line)
 
                 config.write_text("# added later\n" + managed, encoding="utf-8")
 
@@ -117,11 +109,11 @@ class GreetdConfigTests(unittest.TestCase):
                     Path("/usr/local/bin/axidev-osk"), state
                 )
 
-            self.assertEqual(prepared_account.name, account.name)
-            self.assertEqual(config.read_text(encoding="utf-8"), "# added later\n" + self.CONFIG)
+            assert prepared_account.name == account.name
+            assert config.read_text(encoding="utf-8") == "# added later\n" + self.CONFIG
 
 
-class NativeAdapterTests(unittest.TestCase):
+class TestNativeAdapter:
     PLASMA_KWIN_UNIT = (
         "[Unit]\n"
         "Description=KDE Window Manager\n"
@@ -143,15 +135,15 @@ class NativeAdapterTests(unittest.TestCase):
                 patch.object(linux_greeter, "DEFAULT_LAUNCHER_PATH", fallback),
                 patch.object(linux_greeter.shutil, "which", return_value=None),
             ):
-                self.assertEqual(linux_greeter._installed_launcher(), installed.resolve())
-                self.assertEqual(linux_greeter._runtime_launcher(), installed.resolve())
+                assert linux_greeter._installed_launcher() == installed.resolve()
+                assert linux_greeter._runtime_launcher() == installed.resolve()
 
     def test_plasma_input_method_uses_installed_launcher(self) -> None:
         launcher = Path("/opt/axidev-osk/bin/axidev-osk")
         text = linux_greeter._plasma_input_method_text(launcher)
 
-        self.assertIn(f"Exec={launcher} internal plasma-lock-supervisor\n", text)
-        self.assertIn("X-KDE-Wayland-VirtualKeyboard=true", text)
+        assert f"Exec={launcher} internal plasma-lock-supervisor\n" in text
+        assert "X-KDE-Wayland-VirtualKeyboard=true" in text
 
     def test_plasma_upgrade_accepts_only_exact_previous_launcher_files(self) -> None:
         launcher = Path("/opt/axidev-osk/bin/axidev-osk")
@@ -168,7 +160,7 @@ class NativeAdapterTests(unittest.TestCase):
                 linux_greeter._previous_plasma_input_method_text(launcher),
             )
             path.write_text("unmanaged\n", encoding="utf-8")
-            with self.assertRaisesRegex(linux.LinuxSetupError, "conflicting file"):
+            with pytest.raises(linux.LinuxSetupError, match="conflicting file"):
                 linux_greeter._require_compatible_file(
                     path,
                     linux_greeter._plasma_input_method_text(launcher),
@@ -198,20 +190,10 @@ class NativeAdapterTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-                self.assertTrue(
-                    linux_greeter._upgrade_plasma_supervisor_files(launcher)
-                )
-                self.assertEqual(
-                    input_method.read_text(encoding="utf-8"),
-                    linux_greeter._plasma_input_method_text(launcher),
-                )
-                self.assertEqual(
-                    dropin.read_text(encoding="utf-8"),
-                    linux_greeter._plasma_kwin_dropin_text(launcher),
-                )
-                self.assertFalse(
-                    linux_greeter._upgrade_plasma_supervisor_files(launcher)
-                )
+                assert linux_greeter._upgrade_plasma_supervisor_files(launcher)
+                assert input_method.read_text(encoding="utf-8") == linux_greeter._plasma_input_method_text(launcher)
+                assert dropin.read_text(encoding="utf-8") == linux_greeter._plasma_kwin_dropin_text(launcher)
+                assert not linux_greeter._upgrade_plasma_supervisor_files(launcher)
 
     def test_plasma_kwin_config_preserves_unmanaged_content(self) -> None:
         original = (
@@ -225,12 +207,12 @@ class NativeAdapterTests(unittest.TestCase):
 
         managed = linux_greeter._plasma_kwin_config_text(original)
 
-        self.assertIn("# keep\n", managed)
-        self.assertIn("Unmanaged=value\n", managed)
-        self.assertIn("[Other]\nVirtualKeyboardMode=1\n", managed)
-        self.assertEqual(managed.count("InputMethod="), 1)
-        self.assertIn(f"InputMethod={linux_greeter.PLASMA_INPUT_METHOD_PATH}\n", managed)
-        self.assertIn("VirtualKeyboardMode=2\n", managed)
+        assert "# keep\n" in managed
+        assert "Unmanaged=value\n" in managed
+        assert "[Other]\nVirtualKeyboardMode=1\n" in managed
+        assert managed.count("InputMethod=") == 1
+        assert f"InputMethod={linux_greeter.PLASMA_INPUT_METHOD_PATH}\n" in managed
+        assert "VirtualKeyboardMode=2\n" in managed
 
     def test_plasma_kwin_dropin_replaces_only_input_method(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -241,13 +223,13 @@ class NativeAdapterTests(unittest.TestCase):
             with patch.object(linux_greeter, "PLASMA_KWIN_UNIT_PATHS", (unit,)):
                 dropin = linux_greeter._plasma_kwin_dropin_text(launcher)
 
-        self.assertIn("ExecStart=\n", dropin)
-        self.assertIn("--inputmethod", dropin)
-        self.assertIn(f"{launcher} internal plasma-login-worker", dropin)
-        self.assertNotIn("AXIDEV_OSK_GREETER", dropin)
-        self.assertIn("--no-lockscreen", dropin)
-        self.assertIn("--locale1", dropin)
-        self.assertNotIn("--inputmethod plasma-keyboard", dropin)
+        assert "ExecStart=\n" in dropin
+        assert "--inputmethod" in dropin
+        assert f"{launcher} internal plasma-login-worker" in dropin
+        assert "AXIDEV_OSK_GREETER" not in dropin
+        assert "--no-lockscreen" in dropin
+        assert "--locale1" in dropin
+        assert "--inputmethod plasma-keyboard" not in dropin
 
     def test_plasma_lock_screen_patch_is_additive_and_reversible(self) -> None:
         original = (
@@ -268,42 +250,30 @@ class NativeAdapterTests(unittest.TestCase):
 
         managed = linux_greeter._plasma_lock_screen_ui_text(original, native_button=False)
 
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH, managed)
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH, managed)
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH, managed)
-        self.assertLess(managed.index("id: axidevOskButton"), managed.index("id: virtualKeyboardButton"))
-        self.assertEqual(linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH.count("inputPanel.showHide()"), 1)
-        self.assertIn("DBus.SessionBus.asyncCall", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertEqual(
-            linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH.count(
-                'iface: "org.axidev.OSK.LockScreen"'
-            ),
-            2,
-        )
-        self.assertIn('member: "prepare"', linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn('member: "release"', linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn("reply.error.message", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn("target: mainBlock", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn("function onPasswordResult(password)", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn(
-            "Keyboards.KWinVirtualKeyboard.mode = 2",
-            linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH,
-        )
-        self.assertIn("onVisibleChanged", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn(
-            "previousVirtualKeyboardMode",
-            linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH,
-        )
-        self.assertIn(
-            "inputPanel.keyboardActive || previousVirtualKeyboardMode >= 0",
-            linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH,
-        )
-        self.assertIn("target: authenticator", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertIn("function onSucceeded()", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertNotIn("target: root", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertNotIn("Component.onDestruction", linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH)
-        self.assertEqual(linux_greeter._plasma_lock_screen_ui_text(managed, native_button=False), managed)
-        self.assertEqual(linux_greeter._plasma_lock_screen_ui_without_patch(managed), original)
+        assert linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH in managed
+        assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in managed
+        assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH in managed
+        assert managed.index("id: axidevOskButton") < managed.index("id: virtualKeyboardButton")
+        assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH.count("inputPanel.showHide()") == 1
+        assert "DBus.SessionBus.asyncCall" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH.count(
+            'iface: "org.axidev.OSK.LockScreen"'
+        ) == 2
+        assert 'member: "prepare"' in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert 'member: "release"' in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "reply.error.message" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "target: mainBlock" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "function onPasswordResult(password)" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "Keyboards.KWinVirtualKeyboard.mode = 2" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "onVisibleChanged" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "previousVirtualKeyboardMode" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "inputPanel.keyboardActive || previousVirtualKeyboardMode >= 0" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "target: authenticator" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "function onSucceeded()" in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "target: root" not in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert "Component.onDestruction" not in linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH
+        assert linux_greeter._plasma_lock_screen_ui_text(managed, native_button=False) == managed
+        assert linux_greeter._plasma_lock_screen_ui_without_patch(managed) == original
 
         changed = managed.replace(
             "import org.kde.plasma.workspace.dbus as DBus\n",
@@ -315,8 +285,8 @@ class NativeAdapterTests(unittest.TestCase):
             "                text: \"Axidev OSK\"\n",
             "                changed button\n",
         )
-        self.assertEqual(linux_greeter._plasma_lock_screen_ui_text(changed, native_button=False), managed)
-        self.assertEqual(linux_greeter._plasma_lock_screen_ui_without_patch(changed), original)
+        assert linux_greeter._plasma_lock_screen_ui_text(changed, native_button=False) == managed
+        assert linux_greeter._plasma_lock_screen_ui_without_patch(changed) == original
 
     def test_plasma_lock_screen_patch_migrates_v0173_block(self) -> None:
         original = (
@@ -338,11 +308,11 @@ class NativeAdapterTests(unittest.TestCase):
 
         managed = linux_greeter._plasma_lock_screen_ui_text(v0173, native_button=False)
 
-        self.assertNotIn(linux_greeter.PLASMA_LOCK_SCREEN_V0173_PATCH, managed)
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH, managed)
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH, managed)
-        self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH, managed)
-        self.assertEqual(linux_greeter._plasma_lock_screen_ui_without_patch(v0173), original)
+        assert linux_greeter.PLASMA_LOCK_SCREEN_V0173_PATCH not in managed
+        assert linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH in managed
+        assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in managed
+        assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH in managed
+        assert linux_greeter._plasma_lock_screen_ui_without_patch(v0173) == original
 
     def test_plasma_lock_screen_patch_rejects_incomplete_markers(self) -> None:
         changed = (
@@ -355,9 +325,9 @@ class NativeAdapterTests(unittest.TestCase):
             "}\n"
         )
 
-        with self.assertRaisesRegex(linux.LinuxSetupError, "marker pair"):
+        with pytest.raises(linux.LinuxSetupError, match="marker pair"):
             linux_greeter._plasma_lock_screen_ui_text(changed, native_button=False)
-        with self.assertRaisesRegex(linux.LinuxSetupError, "marker pair"):
+        with pytest.raises(linux.LinuxSetupError, match="marker pair"):
             linux_greeter._plasma_lock_screen_ui_without_patch(changed)
 
     def test_file_transaction_restores_regular_files_atomically(self) -> None:
@@ -393,7 +363,7 @@ class NativeAdapterTests(unittest.TestCase):
             with patch.object(linux, "_write_atomic", side_effect=restore):
                 transaction.rollback()
 
-            self.assertEqual(first.read_text(encoding="utf-8"), "first before\n")
+            assert first.read_text(encoding="utf-8") == "first before\n"
 
     def test_plasma_version_is_read_from_owning_rpm(self) -> None:
         completed = Mock(returncode=0, stdout="6.7.4")
@@ -407,16 +377,16 @@ class NativeAdapterTests(unittest.TestCase):
         ):
             version = linux_greeter._plasma_version()
 
-        self.assertEqual(version, (6, 7, 4))
+        assert version == (6, 7, 4)
 
     def test_plasma_lock_screen_version_range_excludes_plasma_7(self) -> None:
         with patch.object(linux_greeter, "_plasma_version", return_value=(6, 7, 0)):
-            self.assertTrue(linux_greeter._plasma_lock_screen_version_supported())
+            assert linux_greeter._plasma_lock_screen_version_supported()
         with patch.object(linux_greeter, "_plasma_version", return_value=(6, 6, 5)):
-            self.assertFalse(linux_greeter._plasma_lock_screen_version_supported())
+            assert not linux_greeter._plasma_lock_screen_version_supported()
         with patch.object(linux_greeter, "_plasma_version", return_value=(7, 0, 0)):
-            self.assertFalse(linux_greeter._plasma_lock_screen_version_supported())
-            with self.assertRaisesRegex(linux.LinuxSetupError, "<7.0.0"):
+            assert not linux_greeter._plasma_lock_screen_version_supported()
+            with pytest.raises(linux.LinuxSetupError, match="<7.0.0"):
                 linux_greeter._require_supported_plasma_lock_screen_version()
 
     def test_plasma_install_and_remove_restore_kwin_config(self) -> None:
@@ -467,30 +437,18 @@ class NativeAdapterTests(unittest.TestCase):
                     details,
                 )
                 state = json.loads(state_path.read_text(encoding="utf-8"))
-                self.assertIn("VirtualKeyboardMode=2", kwinrc.read_text(encoding="utf-8"))
-                self.assertTrue(input_method.is_file())
-                self.assertTrue(kwin_dropin.is_file())
-                self.assertIn(
-                    linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH,
-                    lock_screen_ui.read_text(encoding="utf-8"),
-                )
-                self.assertIn(
-                    linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH,
-                    lock_screen_ui.read_text(encoding="utf-8"),
-                )
+                assert "VirtualKeyboardMode=2" in kwinrc.read_text(encoding="utf-8")
+                assert input_method.is_file()
+                assert kwin_dropin.is_file()
+                assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in lock_screen_ui.read_text(encoding="utf-8")
+                assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH in lock_screen_ui.read_text(encoding="utf-8")
 
                 lock_screen_ui.write_text(original_lock_screen_ui, encoding="utf-8")
                 kwin_dropin.write_text("changed after setup\n", encoding="utf-8")
                 with patch.object(linux_greeter, "_runtime_launcher", return_value=launcher):
-                    self.assertTrue(linux_greeter._repair_plasma_lock_screen_patch(native_button=False))
-                self.assertIn(
-                    linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH,
-                    lock_screen_ui.read_text(encoding="utf-8"),
-                )
-                self.assertIn(
-                    linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH,
-                    lock_screen_ui.read_text(encoding="utf-8"),
-                )
+                    assert linux_greeter._repair_plasma_lock_screen_patch(native_button=False)
+                assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in lock_screen_ui.read_text(encoding="utf-8")
+                assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH in lock_screen_ui.read_text(encoding="utf-8")
 
                 kwin_dropin.write_text(
                     linux_greeter._plasma_kwin_dropin_text(launcher),
@@ -498,11 +456,11 @@ class NativeAdapterTests(unittest.TestCase):
                 )
                 linux_greeter._remove_plasma(launcher, state)
 
-            self.assertEqual(prepared_account.name, "plasmalogin")
-            self.assertEqual(kwinrc.read_text(encoding="utf-8"), original)
-            self.assertFalse(input_method.exists())
-            self.assertFalse(kwin_dropin.exists())
-            self.assertEqual(lock_screen_ui.read_text(encoding="utf-8"), original_lock_screen_ui)
+            assert prepared_account.name == "plasmalogin"
+            assert kwinrc.read_text(encoding="utf-8") == original
+            assert not input_method.exists()
+            assert not kwin_dropin.exists()
+            assert lock_screen_ui.read_text(encoding="utf-8") == original_lock_screen_ui
 
     def test_plasma_68_setup_leaves_the_keyboard_button_to_plasma(self) -> None:
         # Plasma 6.8's own Virtual Keyboard button opens the input method, so
@@ -558,23 +516,23 @@ class NativeAdapterTests(unittest.TestCase):
                     details,
                 )
                 installed = lock_screen_ui.read_text(encoding="utf-8")
-                self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH, installed)
-                self.assertNotIn(linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH_START, installed)
-                self.assertNotIn(linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH_START, installed)
+                assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in installed
+                assert linux_greeter.PLASMA_LOCK_SCREEN_BUTTON_PATCH_START not in installed
+                assert linux_greeter.PLASMA_LOCK_SCREEN_IMPORT_PATCH_START not in installed
 
                 lock_screen_ui.write_text(
                     linux_greeter._plasma_lock_screen_ui_text(original_lock_screen_ui, native_button=False),
                     encoding="utf-8",
                 )
                 with redirect_stdout(io.StringIO()) as output:
-                    self.assertEqual(linux_greeter._setup(None), 0)
-                self.assertIn("already configured for plasma-login", output.getvalue())
-                self.assertEqual(lock_screen_ui.read_text(encoding="utf-8"), installed)
+                    assert linux_greeter._setup(None) == 0
+                assert "already configured for plasma-login" in output.getvalue()
+                assert lock_screen_ui.read_text(encoding="utf-8") == installed
 
                 state = json.loads(state_path.read_text(encoding="utf-8"))
                 linux_greeter._remove_plasma(launcher, state)
 
-            self.assertEqual(lock_screen_ui.read_text(encoding="utf-8"), original_lock_screen_ui)
+            assert lock_screen_ui.read_text(encoding="utf-8") == original_lock_screen_ui
 
     def test_v0173_plasma_remove_keeps_working(self) -> None:
         launcher = Path("/opt/axidev-osk/bin/axidev-osk")
@@ -608,10 +566,10 @@ class NativeAdapterTests(unittest.TestCase):
 
                 linux_greeter._remove_plasma(launcher, state)
 
-            self.assertFalse(supervisor.exists())
-            self.assertFalse(service.exists())
-            self.assertFalse(wants.exists())
-            self.assertEqual(lock_screen_ui.read_text(encoding="utf-8"), original_lock_screen_ui)
+            assert not supervisor.exists()
+            assert not service.exists()
+            assert not wants.exists()
+            assert lock_screen_ui.read_text(encoding="utf-8") == original_lock_screen_ui
 
     def test_v0173_plasma_install_migrates_owned_files_and_qml(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -677,21 +635,21 @@ class NativeAdapterTests(unittest.TestCase):
 
             managed_lock_screen_ui = lock_screen_ui.read_text(encoding="utf-8")
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertFalse(supervisor.exists())
-            self.assertFalse(service.exists())
-            self.assertFalse(wants.exists())
-            self.assertTrue(input_method.is_file())
-            self.assertTrue(kwin_dropin.is_file())
-            self.assertNotIn(linux_greeter.PLASMA_LOCK_SCREEN_V0173_PATCH, managed_lock_screen_ui)
-            self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH, managed_lock_screen_ui)
-            self.assertIn("original_kwinrc", state)
+            assert not supervisor.exists()
+            assert not service.exists()
+            assert not wants.exists()
+            assert input_method.is_file()
+            assert kwin_dropin.is_file()
+            assert linux_greeter.PLASMA_LOCK_SCREEN_V0173_PATCH not in managed_lock_screen_ui
+            assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in managed_lock_screen_ui
+            assert "original_kwinrc" in state
 
     def test_lightdm_uses_native_greeter_wrapper(self) -> None:
         wrapper = linux_greeter._lightdm_wrapper_text(Path("/opt/axidev-osk/bin/axidev-osk"))
 
-        self.assertLess(wrapper.index('"$@" &'), wrapper.index("run-greeter-keyboard"))
-        self.assertIn("--parent-pid", wrapper)
-        self.assertIn('"$@"', wrapper)
+        assert wrapper.index('"$@" &') < wrapper.index("run-greeter-keyboard")
+        assert "--parent-pid" in wrapper
+        assert '"$@"' in wrapper
 
     def test_lightdm_reads_effective_config_from_stderr(self) -> None:
         completed = Mock(returncode=0, stdout="", stderr="A  greeter-wrapper=/managed/wrapper\n")
@@ -702,26 +660,26 @@ class NativeAdapterTests(unittest.TestCase):
         ):
             result = linux_greeter._lightdm_effective_wrapper()
 
-        self.assertEqual(result, "/managed/wrapper")
+        assert result == "/managed/wrapper"
 
     def test_greetd_wrapper_starts_original_command_first(self) -> None:
         wrapper = linux_greeter._greetd_wrapper_text(
             Path("/opt/axidev-osk/bin/axidev-osk"), "dbus-run-session compositor -- greeter"
         )
 
-        self.assertLess(wrapper.index("/bin/sh -c"), wrapper.index("run-greeter-keyboard"))
-        self.assertIn("--discover-display", wrapper)
+        assert wrapper.index("/bin/sh -c") < wrapper.index("run-greeter-keyboard")
+        assert "--discover-display" in wrapper
 
     def test_conflicting_native_file_is_rejected(self) -> None:
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "owned.conf"
             path.write_text("different\n", encoding="utf-8")
 
-            with self.assertRaisesRegex(linux.LinuxSetupError, "conflicting"):
+            with pytest.raises(linux.LinuxSetupError, match="conflicting"):
                 linux_greeter._require_compatible_file(path, "expected\n")
 
 
-class DisplayDiscoveryTests(unittest.TestCase):
+class TestDisplayDiscovery:
     def test_discovers_unique_wayland_environment(self) -> None:
         environments = {
             11: {"XDG_RUNTIME_DIR": "/run/user/981", "WAYLAND_DISPLAY": "wayland-1"},
@@ -739,7 +697,7 @@ class DisplayDiscoveryTests(unittest.TestCase):
             result = linux_greeter._discover_display_environment(10)
 
         assert result is not None
-        self.assertEqual(result["WAYLAND_DISPLAY"], "wayland-1")
+        assert result["WAYLAND_DISPLAY"] == "wayland-1"
 
     def test_discovers_unique_x11_environment(self) -> None:
         environment = {"DISPLAY": ":0", "XAUTHORITY": "/run/lightdm/root/:0"}
@@ -751,8 +709,8 @@ class DisplayDiscoveryTests(unittest.TestCase):
             result = linux_greeter._discover_display_environment(10)
 
         assert result is not None
-        self.assertEqual(result["DISPLAY"], ":0")
-        self.assertEqual(result["XAUTHORITY"], "/run/lightdm/root/:0")
+        assert result["DISPLAY"] == ":0"
+        assert result["XAUTHORITY"] == "/run/lightdm/root/:0"
 
     def test_multiple_displays_fail_closed(self) -> None:
         environments = {
@@ -767,11 +725,11 @@ class DisplayDiscoveryTests(unittest.TestCase):
                 side_effect=lambda pid: environments[pid],
             ),
         ):
-            with self.assertRaisesRegex(linux.LinuxSetupError, "multiple"):
+            with pytest.raises(linux.LinuxSetupError, match="multiple"):
                 linux_greeter._discover_display_environment(10)
 
 
-class SupervisorTests(unittest.TestCase):
+class TestSupervisor:
     def test_process_identity_allows_spaces_in_command_name(self) -> None:
         stat = "123 (greeter process) S " + " ".join(str(value) for value in range(4, 30))
         with patch.object(linux_greeter, "Path") as path:
@@ -779,7 +737,7 @@ class SupervisorTests(unittest.TestCase):
 
             identity = linux_greeter._process_identity(123)
 
-        self.assertEqual(identity, "22")
+        assert identity == "22"
 
     def test_keyboard_failure_uses_exponential_backoff(self) -> None:
         first = Mock()
@@ -791,13 +749,13 @@ class SupervisorTests(unittest.TestCase):
         supervisor.started_at = 0.0
         with patch.object(linux_greeter, "_log_error") as log:
             supervisor.tick(0.5)
-            self.assertEqual(supervisor.next_start, 1.5)
+            assert supervisor.next_start == 1.5
             supervisor.process = second
             supervisor.started_at = 1.5
             supervisor.tick(2.0)
 
-        self.assertEqual(supervisor.next_start, 4.0)
-        self.assertEqual(log.call_count, 2)
+        assert supervisor.next_start == 4.0
+        assert log.call_count == 2
 
     def test_healthy_runtime_resets_backoff(self) -> None:
         process = Mock()
@@ -809,7 +767,7 @@ class SupervisorTests(unittest.TestCase):
         with patch.object(linux_greeter, "_log_error"):
             supervisor.tick(linux_greeter.HEALTHY_RUNTIME_SECONDS)
 
-        self.assertEqual(supervisor.next_start, linux_greeter.HEALTHY_RUNTIME_SECONDS + 1.0)
+        assert supervisor.next_start == linux_greeter.HEALTHY_RUNTIME_SECONDS + 1.0
 
     def test_attached_supervisor_does_not_stop_parent(self) -> None:
         identities = iter(("100", "100", None))
@@ -822,9 +780,9 @@ class SupervisorTests(unittest.TestCase):
         ):
             result = linux_greeter._run_attached_supervisor("lightdm", 42, {"DISPLAY": ":0"})
 
-        self.assertEqual(result, 0)
+        assert result == 0
 
-class OfflineTargetGreeterTests(unittest.TestCase):
+class TestOfflineTargetGreeter:
     """An installer configures the login screen of a target that has never booted, inside a chroot."""
 
     LOCK_SCREEN_UI = (
@@ -836,6 +794,7 @@ class OfflineTargetGreeterTests(unittest.TestCase):
         "}\n"
     )
 
+    @runs_fake_programs
     def test_offline_plasma_setup_finds_the_manager_from_its_unit_file(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -851,7 +810,7 @@ class OfflineTargetGreeterTests(unittest.TestCase):
                 "[Service]\nExecStart=/usr/bin/plasmalogin\n", encoding="utf-8"
             )
             kwin_unit = root / "plasma-login-kwin_wayland.service"
-            kwin_unit.write_text(NativeAdapterTests.PLASMA_KWIN_UNIT, encoding="utf-8")
+            kwin_unit.write_text(TestNativeAdapter.PLASMA_KWIN_UNIT, encoding="utf-8")
             lock_screen_ui = root / "LockScreenUi.qml"
             lock_screen_ui.write_text(self.LOCK_SCREEN_UI, encoding="utf-8")
             input_method = root / "axidev-osk-input-panel.desktop"
@@ -881,11 +840,11 @@ class OfflineTargetGreeterTests(unittest.TestCase):
             ):
                 result = linux_greeter._setup("plasma-login")
 
-            self.assertEqual(result, 0)
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["manager"], "plasma-login")
-            self.assertTrue(input_method.is_file())
-            self.assertIn(linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH, lock_screen_ui.read_text(encoding="utf-8"))
-            self.assertEqual(programs.calls(), ["usermod -aG uinput plasmalogin"])
+            assert result == 0
+            assert json.loads(state_path.read_text(encoding="utf-8"))["manager"] == "plasma-login"
+            assert input_method.is_file()
+            assert linux_greeter.PLASMA_LOCK_SCREEN_ROOT_PATCH in lock_screen_ui.read_text(encoding="utf-8")
+            assert programs.calls() == ["usermod -aG uinput plasmalogin"]
 
     def test_offline_unit_lookup_follows_systemd_precedence_and_masking(self) -> None:
         adapter = linux_greeter._manager_adapter("plasma-login")
@@ -898,12 +857,8 @@ class OfflineTargetGreeterTests(unittest.TestCase):
                 patch.dict(linux.os.environ, {"SYSTEMD_OFFLINE": "1"}),
                 patch.object(linux_greeter, "SYSTEMD_SYSTEM_UNIT_DIRECTORIES", (override, vendor)),
             ):
-                self.assertFalse(linux_greeter._manager_installed(adapter))
+                assert not linux_greeter._manager_installed(adapter)
                 (vendor / adapter.unit).write_text("[Service]\n", encoding="utf-8")
-                self.assertTrue(linux_greeter._manager_installed(adapter))
+                assert linux_greeter._manager_installed(adapter)
                 (override / adapter.unit).symlink_to("/dev/null")
-                self.assertFalse(linux_greeter._manager_installed(adapter))
-
-
-if __name__ == "__main__":
-    unittest.main()
+                assert not linux_greeter._manager_installed(adapter)

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import unittest
 from unittest.mock import Mock, patch
 
+import pytest
 from PySide6.QtCore import QObject, QRect, Signal
-from PySide6.QtWidgets import QApplication
 
 from axidev_osk.runtime.dispatcher import Dispatcher
 from axidev_osk.runtime.engine_messages import (
@@ -16,6 +15,7 @@ from axidev_osk.runtime.engine_messages import (
 from axidev_osk.runtime.event_handlers import register_display_recovery
 from axidev_osk.runtime.window_manager import WindowManager
 from axidev_osk.services.displays import DisplayService
+from support import qt_app
 
 
 class Screen(QObject):
@@ -66,10 +66,10 @@ def _described(screen: Screen, primary: bool) -> dict[str, object]:
     }
 
 
-class DisplayRecoveryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
+class TestDisplayRecovery:
+    @pytest.fixture(autouse=True)
+    def _app(self) -> None:
+        self.app = qt_app()
 
     def test_output_events_coalesce_and_disconnect_removed_screens(self) -> None:
         dispatcher = Dispatcher()
@@ -91,38 +91,33 @@ class DisplayRecoveryTests(unittest.TestCase):
                 app.outputs[0].geometryChanged.emit()
                 app.outputs[0].availableGeometryChanged.emit()
                 app.primaryScreenChanged.emit(app.outputs[0])
-                self.assertEqual(events, [])
+                assert events == []
                 self.app.processEvents()
-                self.assertEqual(
-                    events, [DisplayConfigurationArguments(screens=(_described(app.outputs[0], primary=True),))]
-                )
+                assert events == [DisplayConfigurationArguments(screens=(_described(app.outputs[0], primary=True),))]
 
                 events.clear()
                 removed.geometryChanged.emit()
                 self.app.processEvents()
-                self.assertEqual(events, [])
+                assert events == []
 
                 replacement = Screen("replacement", 1920)
                 app.outputs.append(replacement)
                 app.screenAdded.emit(replacement)
                 self.app.processEvents()
-                self.assertEqual(
-                    events,
-                    [
-                        DisplayConfigurationArguments(
-                            screens=(_described(app.outputs[0], primary=True), _described(replacement, primary=False))
-                        )
-                    ],
-                )
+                assert events == [
+                    DisplayConfigurationArguments(
+                        screens=(_described(app.outputs[0], primary=True), _described(replacement, primary=False))
+                    )
+                ]
                 events.clear()
                 replacement.geometryChanged.emit()
                 service.stop()
                 self.app.processEvents()
-                self.assertEqual(events, [])
+                assert events == []
                 app.screenAdded.emit(Screen())
                 replacement.availableGeometryChanged.emit()
                 self.app.processEvents()
-                self.assertEqual(events, [])
+                assert events == []
             finally:
                 service.stop()
 
@@ -146,5 +141,5 @@ class DisplayRecoveryTests(unittest.TestCase):
         unbuilt.assert_not_called()
         keyboard.refresh_screen_configuration.assert_called_once_with()
         other_window.refresh_screen_configuration.assert_called_once_with()
-        self.assertIs(manager.get("keyboard"), keyboard)
-        self.assertIsNone(manager.get("unbuilt"))
+        assert manager.get("keyboard") is keyboard
+        assert manager.get("unbuilt") is None

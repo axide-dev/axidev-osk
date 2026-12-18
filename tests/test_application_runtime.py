@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import unittest
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
+import pytest
 from PySide6.QtCore import QEvent
 
 from axidev_osk.app import _set_application_icon
@@ -38,7 +38,7 @@ from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
 from axidev_osk.windows.builder import build_profile_window
-from support import RecordingBackend, has_pending, nodes_by_id, qt_app
+from support import RecordingBackend, expect_logs, has_pending, nodes_by_id, qt_app
 
 _KEYBOARD_WINDOW = "keyboard"
 
@@ -57,7 +57,7 @@ def _runtime_without_platform_services(
     )
 
 
-def _start(test: unittest.TestCase, runtime: ApplicationRuntime) -> None:
+def _start(request: pytest.FixtureRequest, runtime: ApplicationRuntime) -> None:
     """Run ``ApplicationRuntime.start`` without the Qt event loop or OS signal handlers.
 
     The app's stylesheet, palette, and font are restored when the test ends.
@@ -65,7 +65,7 @@ def _start(test: unittest.TestCase, runtime: ApplicationRuntime) -> None:
 
     app = qt_app()
     previous = (app.styleSheet(), app.palette(), app.font())
-    test.addCleanup(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
+    request.addfinalizer(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
     with (
         patch.object(app, "exec", return_value=0),
         patch.object(runtime._quit_controller, "install_signal_handlers"),
@@ -107,21 +107,21 @@ def _record_raw_events(runtime: ApplicationRuntime, name: str) -> list[DataMap]:
     return events
 
 
-class AppActionTableTests(unittest.TestCase):
+class TestAppActionTable:
     def test_the_app_registers_exactly_the_shared_table_of_app_actions_with_its_decoders(self) -> None:
         dispatcher = _runtime_without_platform_services().engine.dispatcher
         engine_only = Dispatcher()
         build_engine(engine_only, keyboard=KeyboardService(RecordingBackend()), processes=Mock())
 
-        self.assertEqual(dispatcher.action_names() - engine_only.action_names(), set(APP_ACTION_DECODERS))
+        assert dispatcher.action_names() - engine_only.action_names() == set(APP_ACTION_DECODERS)
         for name, decoder in APP_ACTION_DECODERS.items():
-            self.assertIs(dispatcher.action_decoder(name), decoder, name)
+            assert dispatcher.action_decoder(name) is decoder, name
 
 
-class ApplicationRuntimePointerDragTests(unittest.TestCase):
-    def test_compositor_pointer_motion_moves_only_active_drag(self) -> None:
+class TestApplicationRuntimePointerDrag:
+    def test_compositor_pointer_motion_moves_only_active_drag(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services()
-        _start(self, runtime)
+        _start(request, runtime)
         window = Mock()
         window.isVisible.return_value = True
         window.winId.return_value = 123
@@ -137,13 +137,10 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
             dispatcher.dispatch(window_drag_ended(_KEYBOARD_WINDOW))
             dispatcher.dispatch(pointer_motion_observed(10, 10))
 
-        self.assertEqual(
-            move_by.call_args_list,
-            [unittest.mock.call(_KEYBOARD_WINDOW, 4, -5), unittest.mock.call(_KEYBOARD_WINDOW, 6, 7)],
-        )
+        assert move_by.call_args_list == [call(_KEYBOARD_WINDOW, 4, -5), call(_KEYBOARD_WINDOW, 6, 7)]
 
-    def test_pointer_motion_moves_before_committing_current_surface(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_pointer_motion_moves_before_committing_current_surface(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         calls: list[object] = []
         runtime._window_manager.get = Mock(return_value=window)
         runtime._window_manager.move_by = Mock(side_effect=lambda *args: calls.append(("move", args)))
@@ -152,22 +149,22 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
         runtime.engine.dispatcher.dispatch(pointer_motion_observed(4, 5))
 
-        self.assertEqual(calls, [("move", (_KEYBOARD_WINDOW, 4, 5)), ("commit", 123)])
+        assert calls == [("move", (_KEYBOARD_WINDOW, 4, 5)), ("commit", 123)]
 
-    def test_pointer_motion_cancels_drag_when_window_is_no_longer_live(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_pointer_motion_cancels_drag_when_window_is_no_longer_live(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         runtime._window_manager.get = Mock(return_value=window)
 
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
         runtime._window_manager.get = Mock(return_value=None)
         runtime.engine.dispatcher.dispatch(pointer_motion_observed(4, 5))
 
-        self.assertIsNone(runtime._pointer_drag.window_id)
+        assert runtime._pointer_drag.window_id is None
         service.end_drag.assert_called_once_with()
         service.commit_surface.assert_not_called()
 
-    def test_a_failing_move_is_reported_and_the_drag_continues_until_released(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_a_failing_move_is_reported_and_the_drag_continues_until_released(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         failures = _record_failures(runtime)
         runtime._window_manager.get = Mock(return_value=window)
         runtime._window_manager.move_by = Mock(side_effect=RuntimeError("move failed"))
@@ -175,16 +172,16 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
         runtime.engine.dispatcher.dispatch(pointer_motion_observed(4, 5))
 
-        self.assertEqual([failure.message for failure in failures], ["move failed"])
-        self.assertEqual(runtime._pointer_drag.window_id, _KEYBOARD_WINDOW)
+        assert [failure.message for failure in failures] == ["move failed"]
+        assert runtime._pointer_drag.window_id == _KEYBOARD_WINDOW
         service.end_drag.assert_not_called()
         runtime.engine.dispatcher.dispatch(window_drag_ended(_KEYBOARD_WINDOW))
-        self.assertIsNone(runtime._pointer_drag.window_id)
+        assert runtime._pointer_drag.window_id is None
         service.end_drag.assert_called_once_with()
         service.commit_surface.assert_not_called()
 
-    def test_a_failing_surface_lookup_is_reported_and_the_drag_continues(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_a_failing_surface_lookup_is_reported_and_the_drag_continues(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         failures = _record_failures(runtime)
         runtime._window_manager.get = Mock(return_value=window)
         runtime._window_manager.move_by = Mock()
@@ -193,13 +190,13 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
         runtime.engine.dispatcher.dispatch(pointer_motion_observed(4, 5))
 
-        self.assertEqual([failure.message for failure in failures], ["surface failed"])
-        self.assertEqual(runtime._pointer_drag.window_id, _KEYBOARD_WINDOW)
+        assert [failure.message for failure in failures] == ["surface failed"]
+        assert runtime._pointer_drag.window_id == _KEYBOARD_WINDOW
         service.end_drag.assert_not_called()
         service.commit_surface.assert_not_called()
 
-    def test_a_failing_commit_is_reported_and_the_drag_continues(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_a_failing_commit_is_reported_and_the_drag_continues(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         failures = _record_failures(runtime)
         runtime._window_manager.get = Mock(return_value=window)
         runtime._window_manager.move_by = Mock()
@@ -208,18 +205,18 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
         runtime.engine.dispatcher.dispatch(pointer_motion_observed(4, 5))
 
-        self.assertEqual([failure.message for failure in failures], ["commit failed"])
-        self.assertEqual(runtime._pointer_drag.window_id, _KEYBOARD_WINDOW)
+        assert [failure.message for failure in failures] == ["commit failed"]
+        assert runtime._pointer_drag.window_id == _KEYBOARD_WINDOW
         service.end_drag.assert_not_called()
 
-    def test_a_window_that_reports_its_own_deltas_collects_no_pointer_motion(self) -> None:
-        runtime, service, window = self._runtime_with_pointer_service()
+    def test_a_window_that_reports_its_own_deltas_collects_no_pointer_motion(self, request: pytest.FixtureRequest) -> None:
+        runtime, service, window = self._runtime_with_pointer_service(request)
         window.uses_runtime_drag_motion = False
         runtime._window_manager.get = Mock(return_value=window)
 
         runtime.engine.dispatcher.dispatch(window_drag_started(_KEYBOARD_WINDOW, "left"))
 
-        self.assertIsNone(runtime._pointer_drag.window_id)
+        assert runtime._pointer_drag.window_id is None
         service.begin_drag.assert_not_called()
 
     def test_drag_end_stops_compositor_pointer_movement(self) -> None:
@@ -233,7 +230,7 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
 
         move_by.assert_not_called()
 
-    def _runtime_with_pointer_service(self) -> tuple[ApplicationRuntime, Mock, Mock]:
+    def _runtime_with_pointer_service(self, request: pytest.FixtureRequest) -> tuple[ApplicationRuntime, Mock, Mock]:
         service = Mock()
         services = ServiceRegistry()
         services.register("keyboard", KeyboardService(RecordingBackend()), autostart=False)
@@ -241,22 +238,22 @@ class ApplicationRuntimePointerDragTests(unittest.TestCase):
         runtime = ApplicationRuntime(
             qt_app(), root_config=build_default_config(), services=services, show_startup_windows=False
         )
-        _start(self, runtime)
+        _start(request, runtime)
         window = Mock()
         window.isVisible.return_value = True
         window.winId.return_value = 123
         return runtime, service, window
 
 
-class ApplicationRuntimeProfileTests(unittest.TestCase):
+class TestApplicationRuntimeProfile:
     def test_application_icon_loads_from_packaged_assets(self) -> None:
         app = qt_app()
 
         _set_application_icon(app)
 
-        self.assertFalse(app.windowIcon().isNull())
+        assert not app.windowIcon().isNull()
 
-    def test_app_activated_reaches_profile_callbacks(self) -> None:
+    def test_app_activated_reaches_profile_callbacks(self, request: pytest.FixtureRequest) -> None:
         seen: list[DataMap] = []
 
         def on_activated(ctx: Any, event: DataMap) -> list[axidev_osk.Map]:
@@ -265,15 +262,15 @@ class ApplicationRuntimeProfileTests(unittest.TestCase):
             return []
 
         runtime = _runtime_without_platform_services(_bare_root({"app.activated": on_activated}))
-        _start(self, runtime)
+        _start(request, runtime)
 
         runtime.engine.dispatcher.dispatch(app_activated())
 
-        self.assertEqual(seen, [{}])
+        assert seen == [{}]
 
-    def test_open_permission_setup_reports_launcher_result(self) -> None:
+    def test_open_permission_setup_reports_launcher_result(self, subtests: pytest.Subtests) -> None:
         for opened in (True, False):
-            with self.subTest(opened=opened):
+            with subtests.test(opened=opened):
                 runtime = _runtime_without_platform_services()
                 events = _record_raw_events(runtime, LINUX_PERMISSION_SETUP_OPENED)
 
@@ -284,13 +281,13 @@ class ApplicationRuntimeProfileTests(unittest.TestCase):
                     runtime.engine.dispatcher.dispatch(RuntimeAction(LINUX_OPEN_PERMISSION_SETUP, {}))
 
                 launcher.assert_called_once_with()
-                self.assertEqual(events, [{"opened": opened}])
+                assert events == [{"opened": opened}]
 
 
-class ApplicationRuntimeQuitTests(unittest.TestCase):
-    def test_confirmed_quit_asks_profile_without_shutting_down(self) -> None:
+class TestApplicationRuntimeQuit:
+    def test_confirmed_quit_asks_profile_without_shutting_down(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services()
-        _start(self, runtime)
+        _start(request, runtime)
         requests = _record_raw_events(runtime, APP_QUIT_REQUESTED)
 
         with (
@@ -299,12 +296,12 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         ):
             runtime._quit_controller.request_quit(QuitReason.SIGNAL)
 
-        self.assertEqual(requests, [{"reason": "signal"}])
+        assert requests == [{"reason": "signal"}]
         exit_app.assert_not_called()
 
-    def test_default_profile_shows_quit_prompt_on_quit_request(self) -> None:
+    def test_default_profile_shows_quit_prompt_on_quit_request(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services()
-        _start(self, runtime)
+        _start(request, runtime)
 
         with (
             patch.object(runtime._window_manager, "show") as show,
@@ -315,10 +312,10 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         show.assert_called_once_with("quit-prompt")
         exit_app.assert_not_called()
 
-    def test_closing_a_prompt_while_the_keyboard_is_hidden_only_hides_the_prompt(self) -> None:
+    def test_closing_a_prompt_while_the_keyboard_is_hidden_only_hides_the_prompt(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services()
-        _start(self, runtime)
-        self.addCleanup(runtime._window_manager.close_all)
+        _start(request, runtime)
+        request.addfinalizer(runtime._window_manager.close_all)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(window_show("quit-prompt"))
 
@@ -327,12 +324,12 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
             qt_app().processEvents()
 
         prompt = runtime._window_manager.get("quit-prompt")
-        self.assertFalse(prompt is not None and prompt.isVisible())
+        assert not (prompt is not None and prompt.isVisible())
         exit_app.assert_not_called()
 
-    def test_default_profile_shows_quit_prompt_when_keyboard_close_is_requested(self) -> None:
+    def test_default_profile_shows_quit_prompt_when_keyboard_close_is_requested(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services()
-        _start(self, runtime)
+        _start(request, runtime)
 
         with (
             patch.object(runtime._window_manager, "show") as show,
@@ -345,10 +342,10 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         close.assert_not_called()
         exit_app.assert_not_called()
 
-    def test_the_profile_dropdown_switches_to_the_social_keyboard_and_back(self) -> None:
+    def test_the_profile_dropdown_switches_to_the_social_keyboard_and_back(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(show_startup_windows=True)
-        _start(self, runtime)
-        self.addCleanup(runtime._window_manager.close_all)
+        _start(request, runtime)
+        request.addfinalizer(runtime._window_manager.close_all)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(state_set("settings.opacity", 0.6))
 
@@ -359,20 +356,17 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         pick(1)
         social = runtime._window_manager.get(_KEYBOARD_WINDOW)
         assert social is not None
-        self.assertTrue(social.isVisible())
-        self.assertEqual(
-            sorted(node for node in nodes_by_id(social) if node.startswith("key:")),
-            ["key:Down", "key:K", "key:L", "key:Up"],
-        )
-        self.assertAlmostEqual(social.windowOpacity(), 0.6, delta=0.005)
+        assert social.isVisible()
+        assert sorted(node for node in nodes_by_id(social) if node.startswith("key:")) == ["key:Down", "key:K", "key:L", "key:Up"]
+        assert social.windowOpacity() == pytest.approx(0.6, abs=0.005)
 
         pick(0)
         keyboard = runtime._window_manager.get(_KEYBOARD_WINDOW)
         assert keyboard is not None
-        self.assertIn("keyboard-grid", nodes_by_id(keyboard))
-        self.assertEqual(runtime.engine.profile.state.get(("app", "profile")), "default")
+        assert "keyboard-grid" in nodes_by_id(keyboard)
+        assert runtime.engine.profile.state.get(("app", "profile")) == "default"
 
-    def test_the_theme_follows_the_state_it_reads(self) -> None:
+    def test_the_theme_follows_the_state_it_reads(self, request: pytest.FixtureRequest) -> None:
         root = axidev_osk.config(
             active_profile="p",
             profiles={
@@ -384,12 +378,12 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
             },
         )
         runtime = _runtime_without_platform_services(root)
-        _start(self, runtime)
-        self.assertEqual(qt_app().styleSheet(), "QWidget { color: black; }")
+        _start(request, runtime)
+        assert qt_app().styleSheet() == "QWidget { color: black; }"
 
         runtime.engine.dispatcher.dispatch(state_set("dark", True))
 
-        self.assertEqual(qt_app().styleSheet(), "QWidget { color: white; }")
+        assert qt_app().styleSheet() == "QWidget { color: white; }"
 
     def test_quit_action_shuts_down_with_exit_code(self) -> None:
         runtime = _runtime_without_platform_services()
@@ -402,53 +396,53 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         callback.assert_called_once_with()
         exit_app.assert_called_once_with(3)
 
-    def test_profile_without_quit_handlers_quits_on_request(self) -> None:
+    def test_profile_without_quit_handlers_quits_on_request(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(_bare_root())
-        _start(self, runtime)
+        _start(request, runtime)
 
         with patch.object(qt_app(), "exit") as exit_app:
             runtime._quit_controller.request_quit(QuitReason.SIGNAL)
 
         exit_app.assert_called_once_with(0)
 
-    def test_profile_without_close_handler_quits_on_window_close_request(self) -> None:
+    def test_profile_without_close_handler_quits_on_window_close_request(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(_bare_root())
-        _start(self, runtime)
+        _start(request, runtime)
 
         with patch.object(qt_app(), "exit") as exit_app:
             runtime.engine.dispatcher.dispatch(window_close_requested("pad"))
 
         exit_app.assert_called_once_with(0)
 
-    def test_closing_the_last_window_asks_the_profile_with_its_reason(self) -> None:
+    def test_closing_the_last_window_asks_the_profile_with_its_reason(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(
             _bare_root({"app.quit_requested": lambda ctx, event: []})
         )
-        _start(self, runtime)
+        _start(request, runtime)
         requests = _record_raw_events(runtime, APP_QUIT_REQUESTED)
 
         with patch.object(qt_app(), "exit") as exit_app:
             runtime.engine.dispatcher.dispatch(window_close_requested("pad"))
 
-        self.assertEqual(requests, [{"reason": "window_closed"}])
+        assert requests == [{"reason": "window_closed"}]
         exit_app.assert_not_called()
 
-    def test_shutdown_stops_the_profile_before_teardown_events(self) -> None:
+    def test_shutdown_stops_the_profile_before_teardown_events(self, request: pytest.FixtureRequest) -> None:
         resets: list[DataMap] = []
         runtime = _runtime_without_platform_services(
             _bare_root({"keyboard.reset": lambda ctx, event: resets.append(event) or []})
         )
-        _start(self, runtime)
+        _start(request, runtime)
         runtime.engine.dispatcher.dispatch(keyboard_reset())
-        self.assertEqual(len(resets), 1)
+        assert len(resets) == 1
 
         with patch.object(qt_app(), "exit") as exit_app:
             runtime._quit_controller.shutdown()
 
-        self.assertEqual(len(resets), 1)
+        assert len(resets) == 1
         exit_app.assert_called_once_with(0)
 
-    def test_quitting_waits_for_queued_work_and_nothing_runs_after_shutdown(self) -> None:
+    def test_quitting_waits_for_queued_work_and_nothing_runs_after_shutdown(self, request: pytest.FixtureRequest) -> None:
         reopened: list[DataMap] = []
 
         def reopen(ctx: Any, event: DataMap) -> list[axidev_osk.Map]:
@@ -457,8 +451,8 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
             return [axidev_osk.window.show("pad")]
 
         runtime = _runtime_without_platform_services(_bare_root({"window.close_requested": reopen}))
-        _start(self, runtime)
-        self.addCleanup(runtime._window_manager.close_all)
+        _start(request, runtime)
+        request.addfinalizer(runtime._window_manager.close_all)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(window_show("pad"))
 
@@ -467,11 +461,11 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
             dispatcher.dispatch(window_show("pad"))
 
         exit_app.assert_called_once_with(0)
-        self.assertEqual(len(reopened), 1)
-        self.assertEqual(runtime._window_manager.all_windows(), [])
-        self.assertFalse(has_pending(dispatcher))
+        assert len(reopened) == 1
+        assert runtime._window_manager.all_windows() == []
+        assert not has_pending(dispatcher)
 
-    def test_profile_without_close_handler_closes_only_that_window_while_another_is_visible(self) -> None:
+    def test_profile_without_close_handler_closes_only_that_window_while_another_is_visible(self, request: pytest.FixtureRequest) -> None:
         root = axidev_osk.config(
             active_profile="p",
             profiles={
@@ -484,41 +478,41 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
             },
         )
         runtime = _runtime_without_platform_services(root)
-        _start(self, runtime)
+        _start(request, runtime)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(window_show("pad"))
         dispatcher.dispatch(window_show("tool"))
-        self.addCleanup(runtime._window_manager.close_all)
+        request.addfinalizer(runtime._window_manager.close_all)
         tool = runtime._window_manager.get("tool")
 
         with patch.object(qt_app(), "exit") as exit_app:
             dispatcher.dispatch(window_close_requested("tool"))
 
         exit_app.assert_not_called()
-        self.assertIsNone(runtime._window_manager.get("tool"))
-        self.assertFalse(tool.isVisible())
-        self.assertTrue(runtime._window_manager.get("pad").isVisible())
+        assert runtime._window_manager.get("tool") is None
+        assert not tool.isVisible()
+        assert runtime._window_manager.get("pad").isVisible()
 
-    def test_window_close_action_closes_the_window_and_show_rebuilds_one(self) -> None:
+    def test_window_close_action_closes_the_window_and_show_rebuilds_one(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(_bare_root())
-        _start(self, runtime)
+        _start(request, runtime)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(window_show("pad"))
         first = runtime._window_manager.get("pad")
 
         dispatcher.dispatch(window_close("pad"))
-        self.assertFalse(first.isVisible())
-        self.assertIsNone(runtime._window_manager.get("pad"))
+        assert not first.isVisible()
+        assert runtime._window_manager.get("pad") is None
 
         dispatcher.dispatch(window_show("pad"))
-        self.addCleanup(runtime._window_manager.close_all)
+        request.addfinalizer(runtime._window_manager.close_all)
         second = runtime._window_manager.get("pad")
-        self.assertIsNot(second, first)
-        self.assertTrue(second.isVisible())
+        assert second is not first
+        assert second.isVisible()
 
-    def test_every_window_action_reports_an_unknown_window(self) -> None:
+    def test_every_window_action_reports_an_unknown_window(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(_bare_root())
-        _start(self, runtime)
+        _start(request, runtime)
         failures = _record_failures(runtime)
         actions = [
             axidev_osk.window.show("typo"),
@@ -533,21 +527,21 @@ class ApplicationRuntimeQuitTests(unittest.TestCase):
         for action in actions:
             runtime.engine.dispatcher.dispatch(RuntimeAction(action["action"], action["arguments"]))
 
-        self.assertEqual(
-            [(failure.action, failure.message) for failure in failures],
-            [(action["action"], "No window named 'typo' in the active profile") for action in actions],
+        assert (
+            [(failure.action, failure.message) for failure in failures]
+            == [(action["action"], "No window named 'typo' in the active profile") for action in actions]
         )
 
-    def test_window_actions_on_a_defined_window_that_is_not_built_do_nothing(self) -> None:
+    def test_window_actions_on_a_defined_window_that_is_not_built_do_nothing(self, request: pytest.FixtureRequest) -> None:
         runtime = _runtime_without_platform_services(_bare_root())
-        _start(self, runtime)
+        _start(request, runtime)
         failures = _record_failures(runtime)
 
         for action in (axidev_osk.window.hide("pad"), axidev_osk.window.close("pad")):
             runtime.engine.dispatcher.dispatch(RuntimeAction(action["action"], action["arguments"]))
 
-        self.assertEqual(failures, [])
-        self.assertEqual(runtime._window_manager.all_windows(), [])
+        assert failures == []
+        assert runtime._window_manager.all_windows() == []
 
 
 def _switch_root(
@@ -595,14 +589,14 @@ def _profile_c() -> axidev_osk.Map:
     )
 
 
-class ProfileSwitchTests(unittest.TestCase):
-    def _runtime(self, root: axidev_osk.Map, *, show_startup_windows: bool = True) -> ApplicationRuntime:
+class TestProfileSwitch:
+    def _runtime(self, request: pytest.FixtureRequest, root: axidev_osk.Map, *, show_startup_windows: bool = True) -> ApplicationRuntime:
         self.backend = RecordingBackend()
         services = ServiceRegistry()
         services.register("keyboard", KeyboardService(self.backend), autostart=False)
         runtime = ApplicationRuntime(qt_app(), root_config=root, services=services, show_startup_windows=show_startup_windows)
-        _start(self, runtime)
-        self.addCleanup(runtime._window_manager.close_all)
+        _start(request, runtime)
+        request.addfinalizer(runtime._window_manager.close_all)
         return runtime
 
     def _state(self, runtime: ApplicationRuntime, *path: str) -> object:
@@ -611,8 +605,9 @@ class ProfileSwitchTests(unittest.TestCase):
     def _release(self, runtime: ApplicationRuntime, node: str) -> None:
         runtime.engine.dispatcher.dispatch(RuntimeEvent(BUTTON_RELEASED, {"node": node, "button": "left"}))
 
-    def test_a_switch_waits_for_queued_work_then_runs_the_other_profile(self) -> None:
+    def test_a_switch_waits_for_queued_work_then_runs_the_other_profile(self, request: pytest.FixtureRequest) -> None:
         runtime = self._runtime(
+            request,
             _switch_root(lambda ctx, event: [axidev_osk.state.set("kept", 7), axidev_osk.profile.switch("b"), axidev_osk.state.set("count", 5)])
         )
         old_window = runtime._window_manager.get("pad")
@@ -620,20 +615,20 @@ class ProfileSwitchTests(unittest.TestCase):
 
         self._release(runtime, "a:go")
 
-        self.assertEqual(self._state(runtime, "app"), {"profile": "b", "profiles": ["a", "b"]})
-        self.assertEqual(self._state(runtime, "count"), 0)
-        self.assertEqual(self._state(runtime, "kept"), 7)
+        assert self._state(runtime, "app") == {"profile": "b", "profiles": ["a", "b"]}
+        assert self._state(runtime, "count") == 0
+        assert self._state(runtime, "kept") == 7
         new_window = runtime._window_manager.get("pad")
         assert new_window is not None
-        self.assertIsNot(new_window, old_window)
-        self.assertFalse(old_window.isVisible())
-        self.assertTrue(new_window.isVisible())
-        self.assertIn("b:only", nodes_by_id(new_window))
+        assert new_window is not old_window
+        assert not old_window.isVisible()
+        assert new_window.isVisible()
+        assert "b:only" in nodes_by_id(new_window)
         runtime.engine.dispatcher.dispatch(app_activated())
-        self.assertEqual(self._state(runtime, "activated"), ["b"])
+        assert self._state(runtime, "activated") == ["b"]
 
-    def test_a_window_with_the_same_id_keeps_its_position(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
+    def test_a_window_with_the_same_id_keeps_its_position(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
         window = runtime._window_manager.get("pad")
         assert window is not None
         window.move(120, 80)
@@ -642,10 +637,10 @@ class ProfileSwitchTests(unittest.TestCase):
 
         moved = runtime._window_manager.get("pad")
         assert moved is not None
-        self.assertEqual((moved.x(), moved.y()), (120, 80))
+        assert (moved.x(), moved.y()) == (120, 80)
 
-    def test_a_window_without_keep_position_starts_where_it_is_built(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")], keep_position=False))
+    def test_a_window_without_keep_position_starts_where_it_is_built(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")], keep_position=False))
         window = runtime._window_manager.get("pad")
         assert window is not None
         built_at = (window.x(), window.y())
@@ -655,13 +650,14 @@ class ProfileSwitchTests(unittest.TestCase):
 
         moved = runtime._window_manager.get("pad")
         assert moved is not None
-        self.assertEqual((moved.x(), moved.y()), built_at)
+        assert (moved.x(), moved.y()) == built_at
 
-    def test_a_profile_that_fails_to_build_brings_the_previous_one_back(self) -> None:
+    def test_a_profile_that_fails_to_build_brings_the_previous_one_back(self, request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture) -> None:
         broken = axidev_osk.profile(
             windows=[axidev_osk.window(id="pad", title="broken", show_on_start=True, content=axidev_osk.box(id="broken:root"))],
         )
         runtime = self._runtime(
+            request,
             _switch_root(lambda ctx, event: [axidev_osk.profile.switch("broken")], extra={"broken": broken})
         )
         failures = _record_failures(runtime)
@@ -671,66 +667,63 @@ class ProfileSwitchTests(unittest.TestCase):
                 raise RuntimeError("the window cannot be built")
             return build_profile_window(config, *args, **kwargs)
 
-        with patch("axidev_osk.runtime.application.build_profile_window", side_effect=build), self.assertLogs(level="ERROR"):
+        with patch("axidev_osk.runtime.application.build_profile_window", side_effect=build), expect_logs(caplog, "ERROR"):
             self._release(runtime, "a:go")
 
-        self.assertEqual(
-            [(failure.action, failure.message) for failure in failures],
-            [("profile.start", "the window cannot be built")],
-        )
-        self.assertEqual(self._state(runtime, "app", "profile"), "a")
+        assert [(failure.action, failure.message) for failure in failures] == [("profile.start", "the window cannot be built")]
+        assert self._state(runtime, "app", "profile") == "a"
         window = runtime._window_manager.get("pad")
         assert window is not None
-        self.assertTrue(window.isVisible())
-        self.assertIn("a:go", nodes_by_id(window))
+        assert window.isVisible()
+        assert "a:go" in nodes_by_id(window)
         runtime.engine.dispatcher.dispatch(app_activated())
-        self.assertEqual(self._state(runtime, "activated"), ["a"])
+        assert self._state(runtime, "activated") == ["a"]
 
-    def test_a_failed_rollback_quits_instead_of_running_without_a_profile(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
+    def test_a_failed_rollback_quits_instead_of_running_without_a_profile(self, request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
         shutdown = Mock()
         runtime._quit_controller.shutdown = shutdown
 
         with (
             patch("axidev_osk.runtime.application.build_profile_window", side_effect=RuntimeError("no window")),
-            self.assertLogs(level="ERROR") as logs,
+            expect_logs(caplog, "ERROR") as logs,
         ):
             self._release(runtime, "a:go")
 
         shutdown.assert_called_once_with(1)
-        self.assertIn("Profile a could not start again after b failed (no window); quitting", "\n".join(logs.output))
+        assert "Profile a could not start again after b failed (no window); quitting" in "\n".join(logs)
 
-    def test_a_switch_releases_held_keys(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
+    def test_a_switch_releases_held_keys(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")]))
         runtime.engine.dispatcher.dispatch(keyboard_down("A"))
 
         self._release(runtime, "a:go")
 
-        self.assertEqual(self.backend.sent[-1], ("up", "A"))
-        self.assertEqual(self._state(runtime, "app", "profile"), "b")
+        assert self.backend.sent[-1] == ("up", "A")
+        assert self._state(runtime, "app", "profile") == "b"
 
-    def test_the_last_of_several_queued_switches_wins(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [], extra={"c": _profile_c()}))
+    def test_the_last_of_several_queued_switches_wins(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [], extra={"c": _profile_c()}))
 
         runtime.engine.dispatcher.dispatch(profile_switch("b"), profile_switch("c"))
 
-        self.assertEqual(self._state(runtime, "app", "profile"), "c")
+        assert self._state(runtime, "app", "profile") == "c"
         window = runtime._window_manager.get("pad")
         assert window is not None
-        self.assertIn("c:root", nodes_by_id(window))
+        assert "c:root" in nodes_by_id(window)
 
-    def test_the_new_profile_hears_nothing_from_the_old_windows(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("c")], extra={"c": _profile_c()}))
+    def test_the_new_profile_hears_nothing_from_the_old_windows(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("c")], extra={"c": _profile_c()}))
 
         self._release(runtime, "a:go")
 
-        self.assertEqual(self._state(runtime, "app", "profile"), "c")
+        assert self._state(runtime, "app", "profile") == "c"
         # Only the new window's own reports while it is built and shown; the
         # old window's closing reports ran before c started.
-        self.assertEqual(self._state(runtime, "seen"), [False, False, True])
+        assert self._state(runtime, "seen") == [False, False, True]
 
-    def test_a_window_shown_between_two_profiles_fails_instead_of_building_an_old_window(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("c")], extra={"c": _profile_c()}))
+    def test_a_window_shown_between_two_profiles_fails_instead_of_building_an_old_window(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("c")], extra={"c": _profile_c()}))
         failures = _record_failures(runtime)
         shown: list[str] = []
 
@@ -743,34 +736,35 @@ class ProfileSwitchTests(unittest.TestCase):
         runtime.engine.dispatcher.add_raw_event_handler(WINDOW_STATE_CHANGED, show_once)
         self._release(runtime, "a:go")
 
-        self.assertEqual(shown, ["pad"])
-        self.assertEqual([failure.message for failure in failures], ["No window named 'pad' in the active profile"])
+        assert shown == ["pad"]
+        assert [failure.message for failure in failures] == ["No window named 'pad' in the active profile"]
         window = runtime._window_manager.get("pad")
         assert window is not None
-        self.assertIn("c:root", nodes_by_id(window))
-        self.assertNotIn("a:go", nodes_by_id(window))
+        assert "c:root" in nodes_by_id(window)
+        assert "a:go" not in nodes_by_id(window)
 
-    def test_a_quit_queued_after_a_switch_still_exits(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: []))
+    def test_a_quit_queued_after_a_switch_still_exits(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: []))
 
         with patch.object(qt_app(), "exit") as exit_app:
             runtime.engine.dispatcher.dispatch(profile_switch("b"), app_quit())
 
         exit_app.assert_called_once_with(0)
-        self.assertEqual([window for window in runtime._window_manager.all_windows() if window.isVisible()], [])
+        assert [window for window in runtime._window_manager.all_windows() if window.isVisible()] == []
 
-    def test_switching_to_an_unknown_profile_fails_and_changes_nothing(self) -> None:
-        runtime = self._runtime(_switch_root(lambda ctx, event: [axidev_osk.profile.switch("typo")]))
+    def test_switching_to_an_unknown_profile_fails_and_changes_nothing(self, request: pytest.FixtureRequest) -> None:
+        runtime = self._runtime(request, _switch_root(lambda ctx, event: [axidev_osk.profile.switch("typo")]))
         failures = _record_failures(runtime)
         window = runtime._window_manager.get("pad")
 
         self._release(runtime, "a:go")
 
-        self.assertEqual([failure.message for failure in failures], ["No profile named 'typo' in the root config"])
-        self.assertIs(runtime._window_manager.get("pad"), window)
+        assert [failure.message for failure in failures] == ["No profile named 'typo' in the root config"]
+        assert runtime._window_manager.get("pad") is window
 
-    def test_a_prepared_lock_screen_panel_refuses_a_profile_without_one(self) -> None:
+    def test_a_prepared_lock_screen_panel_refuses_a_profile_without_one(self, request: pytest.FixtureRequest) -> None:
         runtime = self._runtime(
+            request,
             _switch_root(lambda ctx, event: [axidev_osk.profile.switch("b")], panels=("a",)), show_startup_windows=False
         )
         failures = _record_failures(runtime)
@@ -779,17 +773,14 @@ class ProfileSwitchTests(unittest.TestCase):
 
         self._release(runtime, "a:go")
 
-        self.assertEqual(
-            [failure.message for failure in failures],
-            ["Profile 'b' has no secure_input_panel attachment for the prepared lock-screen panel"],
-        )
-        self.assertIs(runtime._window_manager.get("pad"), panel)
+        assert [failure.message for failure in failures] == ["Profile 'b' has no secure_input_panel attachment for the prepared lock-screen panel"]
+        assert runtime._window_manager.get("pad") is panel
         assert panel is not None
-        self.assertTrue(panel.isVisible())
+        assert panel.isVisible()
 
 
-class SecureInputPanelLifecycleTests(unittest.TestCase):
-    def _runtime(self, root_config: axidev_osk.Map | None = None) -> tuple[ApplicationRuntime, RecordingBackend, KeyboardService]:
+class TestSecureInputPanelLifecycle:
+    def _runtime(self, request: pytest.FixtureRequest, root_config: axidev_osk.Map | None = None) -> tuple[ApplicationRuntime, RecordingBackend, KeyboardService]:
         backend = RecordingBackend()
         keyboard = KeyboardService(backend)
         services = ServiceRegistry()
@@ -800,35 +791,35 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
             services=services,
             show_startup_windows=False,
         )
-        _start(self, runtime)
-        self.addCleanup(runtime._window_manager.close_all)
+        _start(request, runtime)
+        request.addfinalizer(runtime._window_manager.close_all)
         return runtime, backend, keyboard
 
     def _panel_visible(self, runtime: ApplicationRuntime) -> bool:
         window = runtime._window_manager.get(_KEYBOARD_WINDOW)
         return window is not None and window.isVisible()
 
-    def test_repeated_prepare_release_cycles_rebuild_window_and_restart_keyboard(self) -> None:
-        runtime, backend, keyboard = self._runtime()
+    def test_repeated_prepare_release_cycles_rebuild_window_and_restart_keyboard(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, keyboard = self._runtime(request)
         dispatcher = runtime.engine.dispatcher
 
         with patch.object(keyboard, "reset_state", wraps=keyboard.reset_state) as reset_state:
             dispatcher.dispatch(secure_input_panel_prepare())
             first = runtime._window_manager.get(_KEYBOARD_WINDOW)
             dispatcher.dispatch(secure_input_panel_prepare())
-            self.assertIs(runtime._window_manager.get(_KEYBOARD_WINDOW), first)
+            assert runtime._window_manager.get(_KEYBOARD_WINDOW) is first
             dispatcher.dispatch(secure_input_panel_release())
-            self.assertIsNone(runtime._window_manager.get(_KEYBOARD_WINDOW))
+            assert runtime._window_manager.get(_KEYBOARD_WINDOW) is None
             dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertTrue(self._panel_visible(runtime))
-        self.assertIsNot(runtime._window_manager.get(_KEYBOARD_WINDOW), first)
-        self.assertEqual(backend.initialized, 2)
-        self.assertEqual(backend.shutdowns, 0)
+        assert self._panel_visible(runtime)
+        assert runtime._window_manager.get(_KEYBOARD_WINDOW) is not first
+        assert backend.initialized == 2
+        assert backend.shutdowns == 0
         reset_state.assert_called_once_with()
 
-    def test_a_prepare_arriving_mid_switch_runs_once_the_new_profile_is_up(self) -> None:
-        runtime, backend, _keyboard = self._runtime(_switch_root(lambda ctx, event: [], panels=("a", "b")))
+    def test_a_prepare_arriving_mid_switch_runs_once_the_new_profile_is_up(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request, _switch_root(lambda ctx, event: [], panels=("a", "b")))
         failures = _record_failures(runtime)
 
         sent: list[bool] = []
@@ -844,36 +835,36 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
         runtime.engine.dispatcher.add_raw_event_handler("window.state_changed", prepare_once_hidden)
         runtime.engine.dispatcher.dispatch(profile_switch("b"))
 
-        self.assertEqual(sent, [True])
+        assert sent == [True]
 
-        self.assertEqual(failures, [])
-        self.assertEqual(runtime.engine.profile.state.get(("app", "profile")), "b")
+        assert failures == []
+        assert runtime.engine.profile.state.get(("app", "profile")) == "b"
         panel = runtime._window_manager.get("pad")
-        self.assertTrue(panel is not None and panel.isVisible())
-        self.assertEqual(backend.initialized, 1)
+        assert panel is not None and panel.isVisible()
+        assert backend.initialized == 1
 
-    def test_prepare_shows_a_panel_the_profile_hid(self) -> None:
-        runtime, _backend, _keyboard = self._runtime()
+    def test_prepare_shows_a_panel_the_profile_hid(self, request: pytest.FixtureRequest) -> None:
+        runtime, _backend, _keyboard = self._runtime(request)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(secure_input_panel_prepare())
 
         dispatcher.dispatch(window_hide(_KEYBOARD_WINDOW))
         dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertTrue(self._panel_visible(runtime))
+        assert self._panel_visible(runtime)
 
-    def test_prepare_starts_the_keyboard_even_if_the_profile_already_shows_the_window(self) -> None:
-        runtime, backend, _keyboard = self._runtime()
+    def test_prepare_starts_the_keyboard_even_if_the_profile_already_shows_the_window(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(window_show(_KEYBOARD_WINDOW))
 
         dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertEqual(backend.initialized, 1)
-        self.assertTrue(self._panel_visible(runtime))
+        assert backend.initialized == 1
+        assert self._panel_visible(runtime)
 
-    def test_release_resets_held_keys_even_if_the_profile_closed_the_window(self) -> None:
-        runtime, _backend, keyboard = self._runtime()
+    def test_release_resets_held_keys_even_if_the_profile_closed_the_window(self, request: pytest.FixtureRequest) -> None:
+        runtime, _backend, keyboard = self._runtime(request)
         dispatcher = runtime.engine.dispatcher
         dispatcher.dispatch(secure_input_panel_prepare())
         dispatcher.dispatch(window_close(_KEYBOARD_WINDOW))
@@ -883,23 +874,20 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
 
         reset_state.assert_called_once_with()
 
-    def test_prepare_fails_when_keyboard_output_cannot_start(self) -> None:
-        runtime, backend, _keyboard = self._runtime()
+    def test_prepare_fails_when_keyboard_output_cannot_start(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request)
         backend.ready = False
         backend.status_text = "permission denied"
         failures = _record_failures(runtime)
 
         runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertEqual(
-            [failure.message for failure in failures],
-            ["Keyboard output is unavailable: permission denied"],
-        )
-        self.assertIsNone(runtime._window_manager.get(_KEYBOARD_WINDOW))
-        self.assertEqual(backend.shutdowns, 1)
+        assert [failure.message for failure in failures] == ["Keyboard output is unavailable: permission denied"]
+        assert runtime._window_manager.get(_KEYBOARD_WINDOW) is None
+        assert backend.shutdowns == 1
 
-    def test_shutdown_completes_after_a_panel_prepare_and_release_cycle(self) -> None:
-        runtime, _backend, _keyboard = self._runtime()
+    def test_shutdown_completes_after_a_panel_prepare_and_release_cycle(self, request: pytest.FixtureRequest) -> None:
+        runtime, _backend, _keyboard = self._runtime(request)
         runtime._quit_controller.register_quit_callback(runtime._window_manager.close_all)
         dispatcher = runtime.engine.dispatcher
 
@@ -912,23 +900,20 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
             runtime._quit_controller.shutdown()
 
         exit_app.assert_called_once_with(0)
-        self.assertEqual(runtime._window_manager.all_windows(), [])
+        assert runtime._window_manager.all_windows() == []
 
-    def test_prepare_fails_when_profile_has_no_panel_attachment(self) -> None:
-        runtime, backend, _keyboard = self._runtime(_bare_root())
+    def test_prepare_fails_when_profile_has_no_panel_attachment(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request, _bare_root())
         failures = _record_failures(runtime)
 
         runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertEqual(
-            [failure.message for failure in failures],
-            ["The active profile has no secure_input_panel attachment"],
-        )
-        self.assertEqual(backend.initialized, 0)
-        self.assertEqual(runtime._window_manager.all_windows(), [])
+        assert [failure.message for failure in failures] == ["The active profile has no secure_input_panel attachment"]
+        assert backend.initialized == 0
+        assert runtime._window_manager.all_windows() == []
 
-    def test_failed_panel_creation_rolls_back_and_remains_retryable(self) -> None:
-        runtime, backend, _keyboard = self._runtime()
+    def test_failed_panel_creation_rolls_back_and_remains_retryable(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request)
         failures = _record_failures(runtime)
         real_show = runtime._window_manager.show
         attempts: list[str] = []
@@ -941,28 +926,28 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
 
         with patch.object(runtime._window_manager, "show", side_effect=show_failing_once):
             runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
-            self.assertEqual([failure.message for failure in failures], ["window failed"])
-            self.assertFalse(self._panel_visible(runtime))
+            assert [failure.message for failure in failures] == ["window failed"]
+            assert not self._panel_visible(runtime)
 
             runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
 
-        self.assertTrue(self._panel_visible(runtime))
-        self.assertEqual(backend.initialized, 2)
-        self.assertEqual(backend.shutdowns, 1)
+        assert self._panel_visible(runtime)
+        assert backend.initialized == 2
+        assert backend.shutdowns == 1
 
-    def test_failed_key_reset_still_closes_released_panel(self) -> None:
-        runtime, _backend, keyboard = self._runtime()
+    def test_failed_key_reset_still_closes_released_panel(self, request: pytest.FixtureRequest) -> None:
+        runtime, _backend, keyboard = self._runtime(request)
         runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
         failures = _record_failures(runtime)
 
         with patch.object(keyboard, "reset_state", side_effect=RuntimeError("reset failed")):
             runtime.engine.dispatcher.dispatch(secure_input_panel_release())
 
-        self.assertEqual([failure.message for failure in failures], ["reset failed"])
-        self.assertIsNone(runtime._window_manager.get(_KEYBOARD_WINDOW))
+        assert [failure.message for failure in failures] == ["reset failed"]
+        assert runtime._window_manager.get(_KEYBOARD_WINDOW) is None
 
-    def test_failed_panel_prepare_preserves_error_when_cleanup_also_fails(self) -> None:
-        runtime, backend, _keyboard = self._runtime()
+    def test_failed_panel_prepare_preserves_error_when_cleanup_also_fails(self, request: pytest.FixtureRequest) -> None:
+        runtime, backend, _keyboard = self._runtime(request)
         failures = _record_failures(runtime)
 
         with (
@@ -973,13 +958,9 @@ class SecureInputPanelLifecycleTests(unittest.TestCase):
             runtime.engine.dispatcher.dispatch(secure_input_panel_prepare())
 
         # The profile's failure notice then fails to show the same way, once.
-        self.assertEqual(
-            [(failure.action, failure.message) for failure in failures],
-            [("secure_input_panel.prepare", "window failed"), ("window.show", "window failed")],
+        assert (
+            [(failure.action, failure.message) for failure in failures]
+            == [("secure_input_panel.prepare", "window failed"), ("window.show", "window failed")]
         )
-        self.assertEqual(backend.shutdowns, 1)
+        assert backend.shutdowns == 1
         logger.exception.assert_called_once_with("Failed to close a partially prepared secure input panel")
-
-
-if __name__ == "__main__":
-    unittest.main()

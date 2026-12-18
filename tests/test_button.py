@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import unittest
-
+import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QFontInfo, QFontMetrics, QPainterPath, QPolygonF, QRegion
 from PySide6.QtTest import QTest
@@ -15,44 +14,44 @@ from axidev_osk.windows.chrome import OverlayTitleBar
 from support import RecordingBackend, build_window, find_node, make_test_engine, qt_app, start_test_profile
 
 
-class ButtonTests(unittest.TestCase):
-    def test_labels_shrink_to_fit_but_never_grow_past_the_style_size(self) -> None:
+class TestButton:
+    def test_labels_shrink_to_fit_but_never_grow_past_the_style_size(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet("QPushButton { font-size: 18px; padding: 0px; border: none; }")
         button.resize(60, 40)
         button.show()
         area = button.rect()
 
-        self.assertEqual(QFontInfo(button.fitted_font("a", area)).pixelSize(), 18)
+        assert QFontInfo(button.fitted_font("a", area)).pixelSize() == 18
         long = button.fitted_font("Backspace Backspace", area)
-        self.assertLess(QFontInfo(long).pixelSize(), 18)
-        self.assertLessEqual(QFontMetrics(long).horizontalAdvance("Backspace Backspace"), area.width())
+        assert QFontInfo(long).pixelSize() < 18
+        assert QFontMetrics(long).horizontalAdvance("Backspace Backspace") <= area.width()
 
         # A clipped button fits its label inside the clipped shape, not its rectangle.
         button.setMask(QRegion(QRect(20, 10, 20, 20)))
         clipped = button.fitted_font("Back", area)
-        self.assertLessEqual(QFontMetrics(clipped).horizontalAdvance("Back"), 20)
+        assert QFontMetrics(clipped).horizontalAdvance("Back") <= 20
 
-    def test_a_label_never_shrinks_below_its_smallest_size(self) -> None:
+    def test_a_label_never_shrinks_below_its_smallest_size(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet("QPushButton { font-size: 18px; padding: 0px; border: none; }")
         button.resize(60, 40)
         button.show()
         text = "Backspace Backspace Backspace"
 
-        self.assertLess(QFontInfo(button.fitted_font(text, button.rect())).pixelSize(), 12)
+        assert QFontInfo(button.fitted_font(text, button.rect())).pixelSize() < 12
         button.set_label_min_px(12)
 
-        self.assertEqual(QFontInfo(button.fitted_font(text, button.rect())).pixelSize(), 12)
+        assert QFontInfo(button.fitted_font(text, button.rect())).pixelSize() == 12
 
-    def test_state_text_colors_apply_even_to_a_label_that_shrinks(self) -> None:
+    def test_state_text_colors_apply_even_to_a_label_that_shrinks(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button("Backspace")
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet(
             "QPushButton { font-size: 40px; color: #ffffff; background: #000000; border: none; padding: 0px; }"
             "QPushButton:pressed { color: #0000ff; }"
@@ -70,21 +69,21 @@ class ButtonTests(unittest.TestCase):
                 for y in range(image.height())
                 if image.pixelColor(x, y).lightness() > 60
             ]
-            self.assertTrue(text)
+            assert text
             return sum(color.red() for color in text) / len(text), sum(color.blue() for color in text) / len(text)
 
         idle_red, _idle_blue = text_color()
         button.setDown(True)
         pressed_red, pressed_blue = text_color()
 
-        self.assertGreater(idle_red, 100)
-        self.assertLess(pressed_red, 40)
-        self.assertGreater(pressed_blue, 120)
+        assert idle_red > 100
+        assert pressed_red < 40
+        assert pressed_blue > 120
 
-    def test_a_shaped_button_draws_its_border_along_its_shape(self) -> None:
+    def test_a_shaped_button_draws_its_border_along_its_shape(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet("QPushButton { background: #000000; border: 1px solid #ff0000; border-radius: 0px; }")
         button.resize(100, 100)
         triangle = QPainterPath()
@@ -98,13 +97,13 @@ class ButtonTests(unittest.TestCase):
         # Just inside the long side, the border shows; well inside, only the background does.
         edge = image.pixelColor(49, 49)
         inside = image.pixelColor(20, 20)
-        self.assertGreater(edge.red(), 120)
-        self.assertLess(inside.red(), 40)
+        assert edge.red() > 120
+        assert inside.red() < 40
 
-    def test_a_shaped_border_follows_style_properties_and_a_set_outline_color(self) -> None:
+    def test_a_shaped_border_follows_style_properties_and_a_set_outline_color(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet(
             "QPushButton { background: #000000; border: 1px solid #ff0000; border-radius: 0px; }"
             'QPushButton[latched="true"] { border-color: #00ff00; }'
@@ -119,21 +118,21 @@ class ButtonTests(unittest.TestCase):
         def edge() -> QColor:
             return button.grab().toImage().pixelColor(49, 49)
 
-        self.assertGreater(edge().red(), 120)
+        assert edge().red() > 120
         # Restyled the way the node builder applies a style property.
         button.setProperty("latched", True)
         button.style().unpolish(button)
         button.style().polish(button)
         latched = edge()
-        self.assertGreater(latched.green(), 120)
-        self.assertLess(latched.red(), 40)
+        assert latched.green() > 120
+        assert latched.red() < 40
         button.set_outline_color("#0000ff")
-        self.assertGreater(edge().blue(), 120)
+        assert edge().blue() > 120
 
-    def test_parts_are_spread_inside_the_shape_in_order(self) -> None:
+    def test_parts_are_spread_inside_the_shape_in_order(self, request: pytest.FixtureRequest, subtests: pytest.Subtests) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet("QPushButton { font-size: 14px; padding: 0px; border: none; }")
         button.resize(120, 120)
         button.setMask(QRegion(QPolygonF([QPointF(0, 0), QPointF(120, 0), QPointF(60, 120)]).toPolygon()))
@@ -142,18 +141,18 @@ class ButtonTests(unittest.TestCase):
 
         _font, placed = button.spread(parts, button.rect())
 
-        self.assertEqual([part for _box, part in placed], list(parts))
+        assert [part for _box, part in placed] == list(parts)
         mask = button.mask()
         for box, part in placed:
-            with self.subTest(part):
-                self.assertEqual(mask.intersected(box), QRegion(box))
+            with subtests.test(part):
+                assert mask.intersected(box) == QRegion(box)
         rows = [box.top() for box, _part in placed]
-        self.assertEqual(rows, sorted(rows))
+        assert rows == sorted(rows)
 
-    def test_parts_never_land_in_a_gap_of_a_dented_shape(self) -> None:
+    def test_parts_never_land_in_a_gap_of_a_dented_shape(self, request: pytest.FixtureRequest, subtests: pytest.Subtests) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet("QPushButton { font-size: 14px; padding: 0px; border: none; }")
         button.resize(200, 200)
         # A U: two arms joined at the bottom, with a gap between them.
@@ -163,15 +162,15 @@ class ButtonTests(unittest.TestCase):
 
         for parts in (("Hello", "World"), ("a", "b", "c", "d")):
             _font, placed = button.spread(parts, button.rect())
-            with self.subTest(parts):
-                self.assertEqual([part for _box, part in placed], list(parts))
+            with subtests.test(parts):
+                assert [part for _box, part in placed] == list(parts)
                 for box, _part in placed:
-                    self.assertEqual(u_shape.intersected(box), QRegion(box))
+                    assert u_shape.intersected(box) == QRegion(box)
 
-    def test_state_text_colors_apply_to_label_parts(self) -> None:
+    def test_state_text_colors_apply_to_label_parts(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button()
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.setStyleSheet(
             "QPushButton { font-size: 20px; color: #ffffff; background: #000000; border: none; padding: 0px; }"
             "QPushButton:pressed { color: #0000ff; }"
@@ -189,10 +188,10 @@ class ButtonTests(unittest.TestCase):
             if image.pixelColor(x, y).lightness() > 60
         ]
 
-        self.assertTrue(text)
-        self.assertTrue(all(color.red() < 80 and color.blue() > 120 for color in text))
+        assert text
+        assert all(color.red() < 80 and color.blue() > 120 for color in text)
 
-    def test_a_list_label_that_empties_shows_nothing(self) -> None:
+    def test_a_list_label_that_empties_shows_nothing(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         engine = make_test_engine(RecordingBackend())
         content = {"kind": "button", "id": "menu", "label": lambda state: list(state.parts)}
@@ -208,17 +207,17 @@ class ButtonTests(unittest.TestCase):
                 },
             },
         )
-        button = find_node(build_window(self, profile.window("pad"), engine), "menu")
-        self.assertEqual(button.text(), "a b")  # type: ignore[attr-defined]
+        button = find_node(build_window(request, profile.window("pad"), engine), "menu")
+        assert button.text() == "a b"  # type: ignore[attr-defined]
 
         engine.dispatcher.dispatch(state_set("parts", []))
 
-        self.assertEqual(button.text(), "")  # type: ignore[attr-defined]
+        assert button.text() == ""  # type: ignore[attr-defined]
 
-    def test_right_click_has_the_same_signal_cycle_as_left_click(self) -> None:
+    def test_right_click_has_the_same_signal_cycle_as_left_click(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button("Test")
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.show()
         events: list[object] = []
         button.pressed.connect(lambda: events.append("pressed"))
@@ -230,13 +229,13 @@ class ButtonTests(unittest.TestCase):
         events.clear()
         QTest.mouseClick(button, Qt.MouseButton.RightButton)
 
-        self.assertEqual(left_events, ["pressed", "released", ("clicked", False)])
-        self.assertEqual(events, left_events)
+        assert left_events == ["pressed", "released", ("clicked", False)]
+        assert events == left_events
 
-    def test_a_mouse_button_with_no_name_presses_and_is_reported_as_other(self) -> None:
+    def test_a_mouse_button_with_no_name_presses_and_is_reported_as_other(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button("Test")
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         button.show()
         events: list[object] = []
         button.pressed.connect(lambda: events.append(("pressed", button.pressed_with)))
@@ -244,20 +243,20 @@ class ButtonTests(unittest.TestCase):
 
         QTest.mouseClick(button, Qt.MouseButton.ExtraButton5)
 
-        self.assertEqual(events, [("pressed", "other"), "clicked"])
+        assert events == [("pressed", "other"), "clicked"]
 
-    def test_context_menu_event_is_suppressed(self) -> None:
+    def test_context_menu_event_is_suppressed(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         button = Button("Test")
-        self.addCleanup(button.close)
+        request.addfinalizer(button.close)
         event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(1, 1), QPoint(1, 1))
         event.ignore()
 
         QApplication.sendEvent(button, event)
 
-        self.assertTrue(event.isAccepted())
+        assert event.isAccepted()
 
-    def test_right_click_on_a_profile_button_dispatches_press_and_release(self) -> None:
+    def test_right_click_on_a_profile_button_dispatches_press_and_release(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         engine = make_test_engine(RecordingBackend())
         events: list[tuple[str, DataMap]] = []
@@ -288,32 +287,26 @@ class ButtonTests(unittest.TestCase):
                 },
             },
         )
-        window = build_window(self, profile.window("pad"), engine)
+        window = build_window(request, profile.window("pad"), engine)
         window.show()
 
         QTest.mouseClick(find_node(window, "moo"), Qt.MouseButton.RightButton)
-        self.assertEqual(events, [])
+        assert events == []
         engine.dispatcher.process_pending()
 
-        self.assertEqual(
-            events, [(BUTTON_PRESSED, {"node": "moo", "button": "right"}), (BUTTON_RELEASED, {"node": "moo", "button": "right"})]
-        )
+        assert events == [(BUTTON_PRESSED, {"node": "moo", "button": "right"}), (BUTTON_RELEASED, {"node": "moo", "button": "right"})]
 
-    def test_title_bar_close_control_uses_the_shared_button(self) -> None:
+    def test_title_bar_close_control_uses_the_shared_button(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         title_bar = OverlayTitleBar("Test")
-        self.addCleanup(title_bar.close)
+        request.addfinalizer(title_bar.close)
         title_bar.show()
 
         close_button = title_bar.findChild(Button, "layerShellCloseButton")
 
-        self.assertIsNotNone(close_button)
+        assert close_button is not None
         assert close_button is not None
         pressed: list[str] = []
         title_bar.closePressed.connect(pressed.append)
         QTest.mouseClick(close_button, Qt.MouseButton.RightButton)
-        self.assertEqual(pressed, ["right"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert pressed == ["right"]

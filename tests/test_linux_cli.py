@@ -2,45 +2,46 @@ from __future__ import annotations
 
 import argparse
 import io
-import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
+
+import pytest
 
 from axidev_osk.cli import linux
 from axidev_osk.cli import build_parser
-from fake_programs import FakePrograms
+from fake_programs import FakePrograms, runs_fake_programs
 
 
-class LinuxCliTests(unittest.TestCase):
+class TestLinuxCli:
     def test_public_top_level_help_hides_internal_commands(self) -> None:
         output = io.StringIO()
 
-        with patch("sys.stdout", output), self.assertRaises(SystemExit) as exit_context:
+        with patch("sys.stdout", output), pytest.raises(SystemExit) as exit_context:
             build_parser().parse_args(["--help"])
 
-        self.assertEqual(exit_context.exception.code, 0)
-        self.assertIn("linux", output.getvalue())
-        self.assertNotIn("internal", output.getvalue())
-        self.assertNotIn("plasma-lock", output.getvalue())
+        assert exit_context.value.code == 0
+        assert "linux" in output.getvalue()
+        assert "internal" not in output.getvalue()
+        assert "plasma-lock" not in output.getvalue()
 
     def test_public_help_describes_configuration_and_hides_runtime_command(self) -> None:
         parser = argparse.ArgumentParser()
         linux.register_commands(parser)
         output = io.StringIO()
 
-        with patch("sys.stdout", output), self.assertRaises(SystemExit) as exit_context:
+        with patch("sys.stdout", output), pytest.raises(SystemExit) as exit_context:
             parser.parse_args(["--help"])
 
-        self.assertEqual(exit_context.exception.code, 0)
+        assert exit_context.value.code == 0
         help_text = output.getvalue()
-        self.assertIn("setup-autostart", help_text)
-        self.assertIn("configure desktop-session startup", help_text)
-        self.assertIn("status-greeter", help_text)
-        self.assertIn("check login-screen startup configuration", help_text)
-        self.assertNotIn("run-greeter-keyboard", help_text)
+        assert "setup-autostart" in help_text
+        assert "configure desktop-session startup" in help_text
+        assert "status-greeter" in help_text
+        assert "check login-screen startup configuration" in help_text
+        assert "run-greeter-keyboard" not in help_text
 
     def test_status_command_reports_configuration_only_scope(self) -> None:
         namespace = argparse.Namespace(action="status", resource="permissions", user=None)
@@ -53,7 +54,7 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux.run_command(namespace, ["linux", "status-permissions"])
 
-        self.assertEqual(result, 0)
+        assert result == 0
         output.assert_any_call(
             "Status scope: managed integration configuration and uinput checks where "
             "applicable; startup, rendering, and key input are not tested."
@@ -69,7 +70,7 @@ class LinuxCliTests(unittest.TestCase):
         with patch.object(linux, "pwd", fake_pwd):
             account = linux._resolve_account("lightdm", require_home=False)
 
-        self.assertEqual(account, linux.Account("lightdm", 42, 42, Path("/missing/lightdm")))
+        assert account == linux.Account("lightdm", 42, 42, Path("/missing/lightdm"))
 
     def test_user_account_still_requires_home_directory(self) -> None:
         record = SimpleNamespace(pw_name="alice", pw_uid=1000, pw_gid=1000, pw_dir="/missing/alice")
@@ -78,7 +79,7 @@ class LinuxCliTests(unittest.TestCase):
 
         with (
             patch.object(linux, "pwd", fake_pwd),
-            self.assertRaisesRegex(linux.LinuxSetupError, "home directory does not exist"),
+            pytest.raises(linux.LinuxSetupError, match="home directory does not exist"),
         ):
             linux._resolve_account("alice")
 
@@ -91,7 +92,7 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux.run_command(namespace, ["linux", "status-permissions"])
 
-        self.assertEqual(result, 2)
+        assert result == 2
         resolve_account.assert_not_called()
 
     def test_sudo_reexec_preserves_explicit_target_user(self) -> None:
@@ -103,8 +104,8 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux._sudo_reexec(["linux", "setup-permissions"], account)
 
-        self.assertEqual(result, 4)
-        self.assertEqual(run.call_args.args[0][-4:], ["linux", "setup-permissions", "--user", "alice"])
+        assert result == 4
+        assert run.call_args.args[0][-4:] == ["linux", "setup-permissions", "--user", "alice"]
 
     def test_root_reexec_uses_runuser_for_target_account(self) -> None:
         account = linux.Account("alice", 1000, 1000, Path("/home/alice"))
@@ -118,19 +119,17 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux._sudo_reexec(["linux", "setup-autostart", "--user", "alice"], account, run_as_account=True)
 
-        self.assertEqual(result, 0)
-        self.assertEqual(run.call_args.args[0][:4], ["/usr/sbin/runuser", "--user", "alice", "--"])
-        self.assertEqual(
-            run.call_args.args[0][4], str(linux.Path("/opt/axidev-osk/bin/axidev-osk"))
-        )
-        self.assertNotIn("XDG_CONFIG_HOME", run.call_args.kwargs["env"])
+        assert result == 0
+        assert run.call_args.args[0][:4] == ["/usr/sbin/runuser", "--user", "alice", "--"]
+        assert run.call_args.args[0][4] == str(linux.Path("/opt/axidev-osk/bin/axidev-osk"))
+        assert "XDG_CONFIG_HOME" not in run.call_args.kwargs["env"]
 
     def test_payload_reexec_rejects_missing_launcher(self) -> None:
         account = linux.Account("alice", 1000, 1000, Path("/home/alice"))
         with (
             patch.dict(linux.os.environ, {"AXIDEV_OSK_ROOT": "/missing/payload"}),
             patch.object(linux.Path, "is_file", return_value=False),
-            self.assertRaisesRegex(linux.LinuxSetupError, "payload launcher does not exist"),
+            pytest.raises(linux.LinuxSetupError, match="payload launcher does not exist"),
         ):
             linux._sudo_reexec(["linux", "setup-autostart"], account, run_as_account=True)
 
@@ -145,7 +144,7 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux.run_command(namespace, ["linux", "setup-autostart", "--user", "alice"])
 
-        self.assertEqual(result, 0)
+        assert result == 0
         reexec.assert_called_once_with(
             ["linux", "setup-autostart", "--user", "alice"],
             account,
@@ -172,22 +171,22 @@ class LinuxCliTests(unittest.TestCase):
             path = Path(temporary) / "axidev-osk-uinput.conf"
 
             linux._ensure_owned_file(path, linux.MODULES_LOAD_TEXT)
-            self.assertEqual(path.read_text(encoding="utf-8"), "uinput\n")
+            assert path.read_text(encoding="utf-8") == "uinput\n"
 
             linux._remove_owned_file(path, linux.MODULES_LOAD_TEXT)
-            self.assertFalse(path.exists())
+            assert not path.exists()
 
     def test_owned_module_file_preserves_conflicting_content(self) -> None:
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "axidev-osk-uinput.conf"
             path.write_text("different\n", encoding="utf-8")
 
-            with self.assertRaisesRegex(linux.LinuxSetupError, "conflicting"):
+            with pytest.raises(linux.LinuxSetupError, match="conflicting"):
                 linux._ensure_owned_file(path, linux.MODULES_LOAD_TEXT)
-            with self.assertRaisesRegex(linux.LinuxSetupError, "conflicting"):
+            with pytest.raises(linux.LinuxSetupError, match="conflicting"):
                 linux._remove_owned_file(path, linux.MODULES_LOAD_TEXT)
 
-            self.assertEqual(path.read_text(encoding="utf-8"), "different\n")
+            assert path.read_text(encoding="utf-8") == "different\n"
 
     def test_permission_status_requires_owned_module_file(self) -> None:
         account = linux.Account("alice", 1000, 1000, Path("/home/alice"))
@@ -204,7 +203,7 @@ class LinuxCliTests(unittest.TestCase):
         ):
             result = linux._status_permissions(account)
 
-        self.assertEqual(result, 1)
+        assert result == 1
         output.assert_any_call("missing: module load")
 
     def test_autostart_setup_and_remove_exact_file(self) -> None:
@@ -220,12 +219,12 @@ class LinuxCliTests(unittest.TestCase):
                 path = account.home / linux.AUTOSTART_RELATIVE_PATH
                 contents = path.read_text(encoding="utf-8")
                 executable = str(linux.Path("/usr/local/bin/axidev-osk").resolve())
-                self.assertIn(f"Exec={linux._desktop_exec_arg(executable)}", contents)
-                self.assertIn(linux.AUTOSTART_MANAGED_LINE, contents)
-                self.assertEqual(linux._status_autostart(account), 0)
+                assert f"Exec={linux._desktop_exec_arg(executable)}" in contents
+                assert linux.AUTOSTART_MANAGED_LINE in contents
+                assert linux._status_autostart(account) == 0
                 linux._remove_autostart(account)
 
-            self.assertFalse(path.exists())
+            assert not path.exists()
 
     def test_autostart_remove_works_without_executable_on_path(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -247,7 +246,7 @@ class LinuxCliTests(unittest.TestCase):
             ):
                 linux._remove_autostart(account)
 
-            self.assertFalse(path.exists())
+            assert not path.exists()
 
     def test_autostart_honors_absolute_xdg_config_home(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -258,7 +257,7 @@ class LinuxCliTests(unittest.TestCase):
             with patch.dict(linux.os.environ, {"XDG_CONFIG_HOME": str(config_home)}):
                 path = linux._autostart_path(account)
 
-            self.assertEqual(path, config_home / "autostart" / "axidev-osk.desktop")
+            assert path == config_home / "autostart" / "axidev-osk.desktop"
 
     def test_autostart_remove_preserves_conflicting_file(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -270,10 +269,10 @@ class LinuxCliTests(unittest.TestCase):
                 patch.dict(linux.os.environ, {"XDG_CONFIG_HOME": ""}),
                 patch.object(linux.shutil, "which", return_value="/usr/local/bin/axidev-osk"),
             ):
-                with self.assertRaises(linux.LinuxSetupError):
+                with pytest.raises(linux.LinuxSetupError):
                     linux._remove_autostart(account)
 
-            self.assertEqual(path.read_text(encoding="utf-8"), "different\n")
+            assert path.read_text(encoding="utf-8") == "different\n"
 
     def test_permission_setup_adds_missing_membership(self) -> None:
         account = linux.Account("alice", 1000, 1000, Path("/home/alice"))
@@ -306,19 +305,17 @@ class LinuxCliTests(unittest.TestCase):
         ):
             linux._reload_udev(ensure_device=True)
 
-        self.assertEqual(
-            run.call_args_list,
-            [
-                unittest.mock.call(["udevadm", "control", "--reload-rules"]),
-                unittest.mock.call(["modprobe", "uinput"]),
-                unittest.mock.call(["udevadm", "settle"]),
-                unittest.mock.call(["udevadm", "trigger", str(input_path)]),
-                unittest.mock.call(["udevadm", "settle"]),
-            ],
-        )
+        assert run.call_args_list == [
+            call(["udevadm", "control", "--reload-rules"]),
+            call(["modprobe", "uinput"]),
+            call(["udevadm", "settle"]),
+            call(["udevadm", "trigger", str(input_path)]),
+            call(["udevadm", "settle"]),
+        ]
 
 
-class OfflineTargetTests(unittest.TestCase):
+@runs_fake_programs
+class TestOfflineTarget:
     """A target that has not booted, such as an installer's chroot, is detected as systemd detects it."""
 
     def _offline(self, root: Path, *, chroot: bool, override: str | None) -> bool:
@@ -334,19 +331,20 @@ class OfflineTargetTests(unittest.TestCase):
 
     def test_system_outside_a_chroot_is_online(self) -> None:
         with TemporaryDirectory() as temporary:
-            self.assertFalse(self._offline(Path(temporary), chroot=False, override=None))
+            assert not self._offline(Path(temporary), chroot=False, override=None)
 
     def test_chroot_is_offline(self) -> None:
         with TemporaryDirectory() as temporary:
-            self.assertTrue(self._offline(Path(temporary), chroot=True, override=None))
+            assert self._offline(Path(temporary), chroot=True, override=None)
 
     def test_systemd_offline_variable_decides_both_ways(self) -> None:
         with TemporaryDirectory() as first, TemporaryDirectory() as second:
-            self.assertTrue(self._offline(Path(first), chroot=False, override="1"))
-            self.assertFalse(self._offline(Path(second), chroot=True, override="0"))
+            assert self._offline(Path(first), chroot=False, override="1")
+            assert not self._offline(Path(second), chroot=True, override="0")
 
 
-class OfflinePermissionSetupTests(unittest.TestCase):
+@runs_fake_programs
+class TestOfflinePermissionSetup:
     def test_system_booted_without_systemd_loads_the_module_and_reloads_udev(self) -> None:
         # OpenRC, runit and containers have no /run/systemd/system, yet their kernel and
         # udev are the running ones.
@@ -374,8 +372,8 @@ class OfflinePermissionSetupTests(unittest.TestCase):
                 linux._setup_permissions(account)
 
             calls = programs.calls()
-            self.assertIn("modprobe uinput", calls)
-            self.assertIn("udevadm control --reload-rules", calls)
+            assert "modprobe uinput" in calls
+            assert "udevadm control --reload-rules" in calls
 
     def test_offline_setup_configures_boot_files_without_touching_the_running_kernel(self) -> None:
         # The running kernel and udev belong to the installer, so setup writes only
@@ -405,12 +403,8 @@ class OfflinePermissionSetupTests(unittest.TestCase):
                 group.gr_mem.append("alice")
                 status = linux._status_permissions(account)
 
-            self.assertEqual(programs.calls(), ["usermod -aG uinput alice"])
-            self.assertEqual(modules_load.read_text(encoding="utf-8"), "uinput\n")
-            self.assertEqual(udev_rule.read_text(encoding="utf-8"), linux.UDEV_RULE_TEXT)
-            self.assertEqual(status, 0)
-            self.assertIn("skipped: /dev/uinput mode", output.getvalue())
-
-
-if __name__ == "__main__":
-    unittest.main()
+            assert programs.calls() == ["usermod -aG uinput alice"]
+            assert modules_load.read_text(encoding="utf-8") == "uinput\n"
+            assert udev_rule.read_text(encoding="utf-8") == linux.UDEV_RULE_TEXT
+            assert status == 0
+            assert "skipped: /dev/uinput mode" in output.getvalue()

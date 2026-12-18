@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import unittest
 from unittest.mock import patch
+
+import pytest
 
 from axidev_osk.python_defaults.default_profile import build_default_config
 from axidev_osk.runtime.app_messages import QuitReason
@@ -26,7 +27,7 @@ class RecordingService:
         self._calls.append(f"stop:{self._name}")
 
 
-class ServiceRegistryTests(unittest.TestCase):
+class TestServiceRegistry:
     def test_deferred_service_is_excluded_only_from_autostart(self) -> None:
         services = ServiceRegistry()
         deferred = RecordingService("deferred", [])
@@ -34,20 +35,20 @@ class ServiceRegistryTests(unittest.TestCase):
         services.register("deferred", deferred, autostart=False)
         services.register("automatic", automatic)
 
-        self.assertEqual(tuple(services.services()), (deferred, automatic))
-        self.assertEqual(tuple(services.autostart_services()), (automatic,))
+        assert tuple(services.services()) == (deferred, automatic)
+        assert tuple(services.autostart_services()) == (automatic,)
 
     def test_find_returns_none_for_missing_services_and_get_checks_type(self) -> None:
         services = ServiceRegistry()
         service = RecordingService("first", [])
         services.register("first", service)
 
-        self.assertIs(services.find("first"), service)
-        self.assertIsNone(services.find("missing"))
-        self.assertIs(services.get("first", RecordingService), service)
-        with self.assertRaisesRegex(ValueError, "No service registered for name 'missing'"):
+        assert services.find("first") is service
+        assert services.find("missing") is None
+        assert services.get("first", RecordingService) is service
+        with pytest.raises(ValueError, match="No service registered for name 'missing'"):
             services.get("missing", RecordingService)
-        with self.assertRaisesRegex(TypeError, "Service 'first' is not a KeyboardService"):
+        with pytest.raises(TypeError, match="Service 'first' is not a KeyboardService"):
             services.get("first", KeyboardService)
 
     def test_a_service_name_can_be_registered_once(self) -> None:
@@ -55,30 +56,30 @@ class ServiceRegistryTests(unittest.TestCase):
         first = RecordingService("first", [])
         services.register("keyboard", first)
 
-        with self.assertRaisesRegex(ValueError, "Service 'keyboard' is already registered"):
+        with pytest.raises(ValueError, match="Service 'keyboard' is already registered"):
             services.register("keyboard", RecordingService("second", []))
-        self.assertIs(services.find("keyboard"), first)
+        assert services.find("keyboard") is first
 
-    def test_register_services_honors_the_include_filter(self) -> None:
+    def test_register_services_honors_the_include_filter(self, subtests: pytest.Subtests) -> None:
         qt_app()
         services = ServiceRegistry()
         keyboard = KeyboardService(RecordingBackend())
 
         register_services(services, include={"keyboard", "displays"}, keyboard=keyboard)
 
-        self.assertIs(services.find("keyboard"), keyboard)
-        self.assertIsInstance(services.find("displays"), DisplayService)
+        assert services.find("keyboard") is keyboard
+        assert isinstance(services.find("displays"), DisplayService)
         for name in ("single_instance", "wayland_relative_pointer", "hot_corner"):
-            with self.subTest(name=name):
-                self.assertIsNone(services.find(name))
+            with subtests.test(name=name):
+                assert services.find(name) is None
 
     def test_test_context_binds_keyboard_without_starting_it(self) -> None:
         backend = RecordingBackend()
 
         make_test_engine(backend)
 
-        self.assertEqual(backend.initialized, 0)
-        self.assertEqual(len(backend.observers), 1)
+        assert backend.initialized == 0
+        assert len(backend.observers) == 1
 
     def test_runtime_starts_and_stops_registered_services_in_order(self) -> None:
         calls: list[str] = []
@@ -103,13 +104,6 @@ class ServiceRegistryTests(unittest.TestCase):
             patch.object(runtime._app, "exec", side_effect=exec_and_quit),
             patch.object(runtime._app, "exit"),
         ):
-            self.assertEqual(runtime.start(), 0)
+            assert runtime.start() == 0
 
-        self.assertEqual(
-            calls,
-            ["start:first", "start:second", "stop:first", "stop:deferred", "stop:second"],
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert calls == ["start:first", "start:second", "stop:first", "stop:deferred", "stop:second"]

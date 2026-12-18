@@ -1,6 +1,6 @@
 import re
-import unittest
 
+import pytest
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QWidget
 
@@ -21,25 +21,25 @@ def _decode(theme: axidev_osk.Map) -> object:
     return make_test_engine(RecordingBackend()).decoder().decode_config(root).active
 
 
-class ThemeTests(unittest.TestCase):
-    def test_default_profile_theme_sets_palette_font_and_stylesheet(self) -> None:
+class TestTheme:
+    def test_default_profile_theme_sets_palette_font_and_stylesheet(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         previous = (app.styleSheet(), app.palette(), app.font())
-        self.addCleanup(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
+        request.addfinalizer(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
         profile = make_test_engine(RecordingBackend()).decoder().decode_config(build_default_config()).active
 
         apply_theme(app, profile.theme.initial, base_palette=previous[1], base_font=previous[2])
 
-        self.assertEqual(app.styleSheet(), DEFAULT_QSS)
-        self.assertEqual(app.palette().color(QPalette.ColorRole.Window), QColor("#0B0B10"))
-        self.assertEqual(app.palette().color(QPalette.ColorRole.Highlight), QColor("#E61E8C"))
-        self.assertEqual(app.font().families(), DEFAULT_FONT["families"])
-        self.assertEqual((app.font().pixelSize(), app.font().weight()), (14, QFont.Weight.Medium))
+        assert app.styleSheet() == DEFAULT_QSS
+        assert app.palette().color(QPalette.ColorRole.Window) == QColor("#0B0B10")
+        assert app.palette().color(QPalette.ColorRole.Highlight) == QColor("#E61E8C")
+        assert app.font().families() == DEFAULT_FONT["families"]
+        assert (app.font().pixelSize(), app.font().weight()) == (14, QFont.Weight.Medium)
 
-    def test_a_theme_without_a_color_or_font_goes_back_to_the_base_ones(self) -> None:
+    def test_a_theme_without_a_color_or_font_goes_back_to_the_base_ones(self, request: pytest.FixtureRequest) -> None:
         app = qt_app()
         previous = (app.styleSheet(), app.palette(), app.font())
-        self.addCleanup(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
+        request.addfinalizer(lambda: (app.setStyleSheet(previous[0]), app.setPalette(previous[1]), app.setFont(previous[2])))
         base = {"base_palette": QPalette(previous[1]), "base_font": QFont(previous[2])}
         themed = _decode({"palette": {"window": "#FF0000"}, "font": {"families": ["Inter"], "pixel_size": 31}})
         plain = _decode({})
@@ -47,27 +47,27 @@ class ThemeTests(unittest.TestCase):
         apply_theme(app, themed.theme.initial, **base)  # type: ignore[attr-defined]
         apply_theme(app, plain.theme.initial, **base)  # type: ignore[attr-defined]
 
-        self.assertEqual(app.palette().color(QPalette.ColorRole.Window), previous[1].color(QPalette.ColorRole.Window))
-        self.assertEqual(app.font().pixelSize(), previous[2].pixelSize())
+        assert app.palette().color(QPalette.ColorRole.Window) == previous[1].color(QPalette.ColorRole.Window)
+        assert app.font().pixelSize() == previous[2].pixelSize()
 
     def test_a_palette_role_bound_to_none_is_absent_like_a_written_none(self) -> None:
         profile = _decode(
             {"palette": {"window": "#FF0000", "highlight": lambda s: None, "base": None}}
         )
 
-        self.assertEqual(dict(profile.theme.initial.palette), {"window": "#FF0000"})  # type: ignore[attr-defined]
+        assert dict(profile.theme.initial.palette) == {"window": "#FF0000"}  # type: ignore[attr-defined]
 
-    def test_theme_rejects_unknown_palette_roles_and_malformed_colors(self) -> None:
+    def test_theme_rejects_unknown_palette_roles_and_malformed_colors(self, subtests: pytest.Subtests) -> None:
         cases = {
             "unknown keys: glow": {"palette": {"glow": "#FFFFFF"}},
             "must be a color": {"palette": {"window": "black"}},
             "must be one of": {"font": {"families": ["Inter"], "pixel_size": 14, "weight": "heavy"}},
         }
         for message, theme in cases.items():
-            with self.subTest(message), self.assertRaisesRegex(ConfigError, message):
+            with subtests.test(message), pytest.raises(ConfigError, match=message):
                 _decode(theme)
 
-    def test_every_name_and_property_the_default_stylesheet_targets_exists_on_a_keyboard(self) -> None:
+    def test_every_name_and_property_the_default_stylesheet_targets_exists_on_a_keyboard(self, request: pytest.FixtureRequest) -> None:
         qt_app()
         widgets: list[QWidget] = []
         for profile_name in ("default", "wheel"):
@@ -76,7 +76,7 @@ class ThemeTests(unittest.TestCase):
             profile = start_test_profile(engine, {**build_default_config(), "active_profile": profile_name})
             attachments.start(profile)
             window = build_window(
-                self,
+                request,
                 profile.window("keyboard"),
                 engine,
                 attachments=attachments.for_window("keyboard"),
@@ -87,8 +87,5 @@ class ThemeTests(unittest.TestCase):
         properties = {bytes(name.data()).decode() for widget in widgets for name in widget.dynamicPropertyNames()}
         selectors = "".join(re.findall(r"([^{}]+)\{", DEFAULT_QSS))
 
-        self.assertEqual(set(re.findall(r"#([A-Za-z_][\w-]*)", selectors)) - object_names, set())
-        self.assertEqual(set(re.findall(r"\[([A-Za-z_]\w*)", selectors)) - properties, set())
-
-if __name__ == "__main__":
-    unittest.main()
+        assert set(re.findall(r"#([A-Za-z_][\w-]*)", selectors)) - object_names == set()
+        assert set(re.findall(r"\[([A-Za-z_]\w*)", selectors)) - properties == set()

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 from axidev_osk.cli import main
 from axidev_osk.config_check import CheckReport, Problem, check_config
@@ -45,16 +46,16 @@ def _problem(report: CheckReport, source: str) -> Problem:
     return found[0]
 
 
-class ActionTests(unittest.TestCase):
+class TestAction:
     def test_a_key_name_that_is_not_the_official_spelling_is_reported_with_the_official_one(self) -> None:
         report = check_config(
             _root([axidev_osk.button(id="escape", label="Esc", on_release=lambda ctx, event: [axidev_osk.keyboard.tap("esc")])])
         )
 
         problem = _problem(report, f"{PAD}.children[0].on_release")
-        self.assertEqual(problem.profile, "p")
-        self.assertEqual(problem.message, "Action 'keyboard.tap': Key name 'esc' is not the official spelling; use 'Escape'")
-        self.assertEqual(problem.trail, ())
+        assert problem.profile == "p"
+        assert problem.message == "Action 'keyboard.tap': Key name 'esc' is not the official spelling; use 'Escape'"
+        assert problem.trail == ()
 
     def test_unknown_windows_profiles_and_modifier_spellings_are_reported(self) -> None:
         report = check_config(
@@ -73,14 +74,11 @@ class ActionTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            sorted(problem.message for problem in report.problems),
-            [
-                "Action 'keyboard.down': Modifier name 'control' is not the official spelling; use 'Ctrl'",
-                "Action 'profile.switch' names profile 'elsewhere', which the config does not have",
-                "Action 'window.show' names window 'nowhere', which the profile does not define",
-            ],
-        )
+        assert sorted(problem.message for problem in report.problems) == [
+            "Action 'keyboard.down': Modifier name 'control' is not the official spelling; use 'Ctrl'",
+            "Action 'profile.switch' names profile 'elsewhere', which the config does not have",
+            "Action 'window.show' names window 'nowhere', which the profile does not define",
+        ]
 
     def test_a_valid_config_has_no_problems(self) -> None:
         report = check_config(
@@ -90,11 +88,11 @@ class ActionTests(unittest.TestCase):
             )
         )
 
-        self.assertTrue(report.ok, report.problems)
-        self.assertEqual([(summary.profile, summary.states) for summary in report.profiles], [("p", 1)])
+        assert report.ok, report.problems
+        assert [(summary.profile, summary.states) for summary in report.profiles] == [("p", 1)]
 
 
-class ExplorationTests(unittest.TestCase):
+class TestExploration:
     def test_a_layout_set_to_a_name_the_tables_lack_is_reported_with_the_change_that_led_there(self) -> None:
         layout = lambda state: axidev_osk.read(state, "settings.layout")  # noqa: E731
         report = check_config(
@@ -109,12 +107,12 @@ class ExplorationTests(unittest.TestCase):
         )
 
         problem = _problem(report, f"{PAD}.children[0]")
-        self.assertIn("KeyError", problem.message)
-        self.assertIn("colemak", problem.message)
-        self.assertEqual(len(problem.trail), 1)
-        self.assertEqual(problem.trail[0].source, f"{PAD}.children[1].on_release")
-        self.assertEqual(problem.trail[0].event, "button.released")
-        self.assertEqual(problem.trail[0].changes, (("settings.layout", "colemak"),))
+        assert "KeyError" in problem.message
+        assert "colemak" in problem.message
+        assert len(problem.trail) == 1
+        assert problem.trail[0].source == f"{PAD}.children[1].on_release"
+        assert problem.trail[0].event == "button.released"
+        assert problem.trail[0].changes == (("settings.layout", "colemak"),)
 
     def test_an_append_that_does_not_fit_its_list_is_reported(self) -> None:
         report = check_config(
@@ -125,8 +123,8 @@ class ExplorationTests(unittest.TestCase):
         )
 
         problem = _problem(report, f"{PAD}.children[0].on_release")
-        self.assertIn("state.append log", problem.message)
-        self.assertEqual(problem.trail, ())
+        assert "state.append log" in problem.message
+        assert problem.trail == ()
 
     def test_an_add_to_a_value_that_is_not_a_number_is_reported(self) -> None:
         report = check_config(
@@ -137,7 +135,7 @@ class ExplorationTests(unittest.TestCase):
         )
 
         problem = _problem(report, f"{PAD}.children[0].on_release")
-        self.assertIn("state.add mode", problem.message)
+        assert "state.add mode" in problem.message
 
     def test_a_node_callback_gets_every_sample_of_its_event_for_its_own_node(self) -> None:
         heard: set[tuple[str, str]] = set()
@@ -150,9 +148,9 @@ class ExplorationTests(unittest.TestCase):
 
         report = check_config(_root([axidev_osk.button(id="key", label="K", on_press=on_press), axidev_osk.button(id="other")]))
 
-        self.assertIn(("key", "left"), heard)
-        self.assertEqual({node for node, _button in heard}, {"key"})
-        self.assertIn("right is not handled", _problem(report, f"{PAD}.children[0].on_press").message)
+        assert ("key", "left") in heard
+        assert {node for node, _button in heard} == {"key"}
+        assert "right is not handled" in _problem(report, f"{PAD}.children[0].on_press").message
 
     def test_the_depth_bounds_how_many_units_may_differ_and_a_given_depth_overrides_the_profile(self) -> None:
         def fails_when(*names: str) -> Any:
@@ -175,15 +173,15 @@ class ExplorationTests(unittest.TestCase):
         overridden = check_config(needing("a", "b", "c", check_depth=2), depth=3)
 
         # Without a check_depth, at most one of the three differs from the start: 1 + 3 states.
-        self.assertTrue(shallow.ok, shallow.problems)
-        self.assertEqual(shallow.states, 4)
+        assert shallow.ok, shallow.problems
+        assert shallow.states == 4
         problem = _problem(two, f"{PAD}.children[3]")
-        self.assertEqual(sorted(step.changes for step in problem.trail), [(("a", True),), (("b", True),)])
+        assert sorted(step.changes for step in problem.trail) == [(("a", True),), (("b", True),)]
         # At most two of the three: 1 + 3 + 3.
-        self.assertTrue(three.ok, three.problems)
-        self.assertEqual(three.states, 7)
-        self.assertEqual(len(_problem(overridden, f"{PAD}.children[3]").trail), 3)
-        self.assertEqual([summary.depth for summary in overridden.profiles], [3])
+        assert three.ok, three.problems
+        assert three.states == 7
+        assert len(_problem(overridden, f"{PAD}.children[3]").trail) == 3
+        assert [summary.depth for summary in overridden.profiles] == [3]
 
     def test_profile_handlers_receive_every_marked_value_of_their_event(self) -> None:
         def on_corner(ctx: Any, event: Any) -> list[axidev_osk.Map]:
@@ -202,25 +200,25 @@ class ExplorationTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            [(problem.source, problem.message) for problem in report.problems],
-            [("config.profiles.p.on.hot_corner.triggered[0]", "ValueError: no bottom right")],
+        assert (
+            [(problem.source, problem.message) for problem in report.problems]
+            == [("config.profiles.p.on.hot_corner.triggered[0]", "ValueError: no bottom right")]
         )
 
-    def test_every_registered_event_has_marked_values_its_decoder_accepts(self) -> None:
+    def test_every_registered_event_has_marked_values_its_decoder_accepts(self, subtests: pytest.Subtests) -> None:
         dispatcher = Dispatcher()
         build_engine(dispatcher, keyboard=object(), processes=object())  # type: ignore[arg-type]
         for name in sorted(dispatcher.event_names()):
             decoder = dispatcher.event_decoder(name)
             assert decoder is not None
-            with self.subTest(event=name):
+            with subtests.test(event=name):
                 samples = event_samples(decoder, windows=["pad"], nodes=["root"])
-                self.assertTrue(samples)
+                assert samples
                 for arguments in samples:
                     decoder(arguments)
 
 
-class FailureTests(unittest.TestCase):
+class TestFailure:
     def test_the_check_fails_when_axidev_io_cannot_be_imported(self) -> None:
         with patch(
             "axidev_osk.config_check.KeyNames.load",
@@ -228,17 +226,17 @@ class FailureTests(unittest.TestCase):
         ):
             report = check_config(_root([]))
 
-        self.assertFalse(report.ok)
-        self.assertEqual(report.problems[0].source, "axidev_io")
+        assert not report.ok
+        assert report.problems[0].source == "axidev_io"
 
     def test_a_config_the_decoder_rejects_is_one_problem(self) -> None:
         report = check_config({"active_profile": "missing", "profiles": {}})
 
-        self.assertEqual([problem.source for problem in report.problems], ["config"])
+        assert [problem.source for problem in report.problems] == ["config"]
 
 
-class CommandTests(unittest.TestCase):
-    def test_check_prints_each_problem_and_exits_nonzero_only_when_one_is_found(self) -> None:
+class TestCommand:
+    def test_check_prints_each_problem_and_exits_nonzero_only_when_one_is_found(self, subtests: pytest.Subtests) -> None:
         broken = _root([axidev_osk.button(id="escape", label="Esc", on_release=lambda ctx, event: [axidev_osk.keyboard.tap("esc")])])
         for config, code in ((broken, 1), (_root([]), 0)):
             output = StringIO()
@@ -248,12 +246,12 @@ class CommandTests(unittest.TestCase):
             ):
                 result = main(["check"])
 
-            with self.subTest(code=code):
-                self.assertEqual(result, code)
-                self.assertIn("states in", output.getvalue())
-                self.assertEqual("use 'Escape'" in output.getvalue(), code == 1)
+            with subtests.test(code=code):
+                assert result == code
+                assert "states in" in output.getvalue()
+                assert ("use 'Escape'" in output.getvalue()) == (code == 1)
 
-    def test_the_depth_argument_reaches_every_profile(self) -> None:
+    def test_the_depth_argument_reaches_every_profile(self, subtests: pytest.Subtests) -> None:
         state = {"a": axidev_osk.var("boolean", False), "b": axidev_osk.var("boolean", False)}
 
         def label(state: Any) -> str:
@@ -277,9 +275,5 @@ class CommandTests(unittest.TestCase):
             ):
                 result = main(argv)
 
-            with self.subTest(argv=argv):
-                self.assertEqual(result, code)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            with subtests.test(argv=argv):
+                assert result == code
