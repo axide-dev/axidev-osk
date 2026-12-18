@@ -8,7 +8,8 @@ A profile declares every state variable it uses in place inside a nested
 A type is one of ``"boolean"``, ``"integer"``, ``"number"``, ``"string"``,
 ``{"list": T}``, ``{"map": T}``, or ``{"record": {field: declaration}}``. A
 scalar needs a ``default``; a list or map defaults to empty, and a record takes
-its default from its fields' declarations. The engine stores these values and
+its default from its fields' declarations. ``"saved": True`` keeps the variable's
+value on disk, so it is back when the app starts again. The engine stores these values and
 checks them against their type, but it never knows what they mean. Booleans
 and numbers never mix: ``True`` is not ``1``, and an integer variable rejects a
 boolean.
@@ -57,10 +58,11 @@ VarType: TypeAlias = Scalar | ListOf | MapOf | Record
 
 @dataclass(frozen=True, slots=True)
 class Variable:
-    """One declared variable: its type and the value ``None`` resets it to."""
+    """One declared variable: its type, the value ``None`` resets it to, and whether its value is kept on disk."""
 
     type: VarType
     default: DataValue
+    saved: bool = False
 
 
 def path_text(path: StatePath) -> str:
@@ -99,24 +101,29 @@ def _collect(data: Mapping[object, object], prefix: StatePath, path: str, declar
 
 
 def decode_variable(data: object, path: str) -> Variable:
-    """Read one ``{"var": type, "default": value}`` declaration."""
+    """Read one ``{"var": type, "default": value, "saved": boolean}`` declaration."""
 
     if not isinstance(data, Mapping):
         raise VariableError(f"{path} must be a variable declaration")
-    unknown = sorted(str(key) for key, value in data.items() if key not in {"var", "default"} and value is not None)
+    unknown = sorted(str(key) for key, value in data.items() if key not in {"var", "default", "saved"} and value is not None)
     if unknown:
         raise VariableError(f"{path} has unknown keys: {', '.join(unknown)}")
     var_type = decode_type(data.get("var"), f"{path}.var")
     raw_default = data.get("default")
+    saved = data.get("saved")
+    if saved is None:
+        saved = False
+    elif not isinstance(saved, bool):
+        raise VariableError(f"{path}.saved must be a boolean")
     if isinstance(var_type, Record):
         if raw_default is not None:
             raise VariableError(f"{path}.default cannot be set on a record; its fields carry their defaults")
-        return Variable(var_type, record_default(var_type))
+        return Variable(var_type, record_default(var_type), saved)
     if raw_default is None:
         if isinstance(var_type, Scalar):
             raise VariableError(f"{path}.default is required for a {var_type.name}")
         raw_default = [] if isinstance(var_type, ListOf) else {}
-    return Variable(var_type, check(var_type, raw_default, f"{path}.default"))
+    return Variable(var_type, check(var_type, raw_default, f"{path}.default"), saved)
 
 
 def decode_type(data: object, path: str) -> VarType:
@@ -138,6 +145,8 @@ def decode_type(data: object, path: str) -> VarType:
                 if not isinstance(name, str) or not name:
                     raise VariableError(f"{path}.record keys must be non-empty strings")
                 fields[name] = decode_variable(field_data, f"{path}.record.{name}")
+                if fields[name].saved:
+                    raise VariableError(f"{path}.record.{name}.saved cannot be set on a field; set it on the whole record")
             return Record(fields)
     raise VariableError(f"{path} must be a type: a scalar name, {{list = T}}, {{map = T}}, or {{record = {{...}}}}")
 

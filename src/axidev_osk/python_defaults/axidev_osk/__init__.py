@@ -59,17 +59,20 @@ def read(state: Any, path: str | list[str]) -> Any:
     return value
 
 
-def var(var_type: Any, default: Any = None) -> Map:
+def var(var_type: Any, default: Any = None, *, saved: bool = False) -> Map:
     """Declare a state variable of ``var_type``; ``None`` resets it to ``default``.
 
     ``var_type`` is ``"boolean"``, ``"integer"``, ``"number"``, ``"string"``,
     ``list_of(T)``, ``map_of(T)``, or ``record({...})``. A list or map defaults
-    to empty, and a record takes its default from its fields.
+    to empty, and a record takes its default from its fields. A ``saved``
+    variable keeps its value when the app starts again.
     """
 
     declaration: Map = {"var": var_type}
     if default is not None:
         declaration["default"] = default
+    if saved:
+        declaration["saved"] = True
     return declaration
 
 
@@ -87,12 +90,20 @@ def record(fields: Mapping[str, Map]) -> Map:
     return {"record": dict(fields)}
 
 
-def config(*, active_profile: str, profiles: Mapping[str, Map], state: Map | None = None) -> Map:
-    """Build a root config; ``state`` declares variables every profile shares, which survive a profile switch."""
+def config(
+    *, active_profile: str, profiles: Mapping[str, Map], state: Map | None = None, save_profile: bool = False
+) -> Map:
+    """Build a root config; ``state`` declares variables every profile shares, which survive a profile switch.
+
+    With ``save_profile`` the app starts with the last profile used, and with
+    ``active_profile`` only until a switch.
+    """
 
     result: Map = {"active_profile": active_profile, "profiles": dict(profiles)}
     if state is not None:
         result["state"] = state
+    if save_profile:
+        result["save_profile"] = True
     return result
 
 

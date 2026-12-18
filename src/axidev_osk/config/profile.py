@@ -243,7 +243,7 @@ class ProfileConfig:
     """One decoded profile.
 
     ``state`` holds the profile's own variable declarations, which reset when
-    it starts. ``shared`` holds the root config's declarations, which every
+    it starts unless they are ``saved``. ``shared`` holds the root config's declarations, which every
     profile shares and which survive a profile switch. ``check_depth`` is how
     many units ``axidev-osk check`` lets differ from the start state when it
     explores this profile; nothing else reads it.
@@ -270,10 +270,14 @@ class ProfileConfig:
 
 @dataclass(frozen=True, slots=True)
 class RootConfig:
-    """Every decoded profile of a root config, and the one it starts with."""
+    """Every decoded profile of a root config, and the one it starts with.
+
+    With ``save_profile`` the app starts with the last profile used instead.
+    """
 
     active_profile: str
     profiles: Mapping[str, ProfileConfig]
+    save_profile: bool = False
 
     @property
     def active(self) -> ProfileConfig:
@@ -312,6 +316,7 @@ class ConfigDecoder:
         active = reader.string("active_profile")
         profiles = reader.items("profiles")
         shared = _declarations(reader.raw("state", {}), "config.state")
+        save_profile = reader.boolean("save_profile", False)
         reader.finish()
         decoded: dict[str, ProfileConfig] = {}
         for name, value in profiles:
@@ -321,7 +326,7 @@ class ConfigDecoder:
             )
         if active not in decoded:
             raise ConfigError(f"config.active_profile names unknown profile {active!r}")
-        return RootConfig(active_profile=active, profiles=decoded)
+        return RootConfig(active_profile=active, profiles=decoded, save_profile=save_profile)
 
     def _decode_profile(
         self,

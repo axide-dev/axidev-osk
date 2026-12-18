@@ -11,11 +11,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Generic, TypeVar
+from typing import Generic, Protocol, TypeVar
 
 from ..config.profile import ProfileConfig
 from ..config.reader import ConfigError, Resolver
-from ..config.variables import Variable
+from ..config.variables import Variable, VariableError
 from ..function_registry import FunctionRef, FunctionRegistry
 from ..messages import DataMap, DataValue, MessageResult, RuntimeAction, RuntimeEvent, data_equal
 from .decoding import (
@@ -45,6 +45,7 @@ _logger = logging.getLogger(__name__)
 STATE_SET = "state.set"
 STATE_APPEND = "state.append"
 STATE_ADD = "state.add"
+STATE_SAVE = "state.save"
 STATE_CHANGED = "state.changed"
 CALLBACK_FAILED = "callback.failed"
 
@@ -65,6 +66,27 @@ class StateAppendArguments:
 class StateAddArguments:
     path: StatePath
     amount: int | float
+
+
+@dataclass(frozen=True, slots=True)
+class StateSaveArguments:
+    """A saved variable's new value; ``profile`` is ``None`` for a variable every profile shares."""
+
+    profile: str | None
+    path: StatePath
+    value: DataValue
+
+
+@dataclass(frozen=True, slots=True)
+class SavedValues:
+    """What was saved for a profile: the shared variables' values and its own, as trees keyed by state path."""
+
+    shared: DataMap
+    own: DataMap
+
+
+class SavedStateEffects(Protocol):
+    def save(self, profile: str | None, path: StatePath, value: DataValue) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +173,21 @@ def decode_state_add(arguments: DataMap) -> StateAddArguments:
     return StateAddArguments(path=_state_path(arguments), amount=amount)
 
 
+def state_save(profile: str | None, path: StatePath, value: DataValue) -> RuntimeAction:
+    """What the engine sends itself when a variable declared ``saved`` changes."""
+
+    return validated_action(STATE_SAVE, {"profile": profile, "path": list(path), "value": value}, decode_state_save)
+
+
+def decode_state_save(arguments: DataMap) -> StateSaveArguments:
+    require_keys(arguments, ("profile", "path", "value"))
+    return StateSaveArguments(
+        profile=optional_string_value(arguments, "profile"),
+        path=string_list_value(arguments, "path", non_empty=True),
+        value=arguments["value"],
+    )
+
+
 def _state_path(arguments: DataMap) -> StatePath:
     if isinstance(arguments["path"], list):
         return string_list_value(arguments, "path", non_empty=True)
@@ -191,13 +228,16 @@ class ProfileRuntime:
     The engine declares what it observes with ``declare_observed``; profiles
     read those variables but cannot set them. A profile's shared declarations
     stay installed across profile starts, so their values survive a switch,
-    while its own declarations reset every time it starts.
+    while its own declarations reset every time it starts. A variable declared
+    ``saved`` starts from its saved value instead of its default, and each
+    change to it sends ``state.save``.
     """
 
     def __init__(self, dispatcher: Dispatcher, functions: FunctionRegistry, state: StateTree) -> None:
         self._dispatcher = dispatcher
         self._functions = functions
         self._state = state
+        self._profile_id: str | None = None
         self._unsubscribes: list[Unsubscribe] = []
         self._stop_hooks: list[Callable[[], None]] = []
         dispatcher.register_action(STATE_SET, decode_state_set, self._handle_state_set)
@@ -241,14 +281,15 @@ class ProfileRuntime:
         if unknown:
             raise ConfigError(f"{path}.on handles unknown events: {', '.join(unknown)}")
 
-    def start(self, profile: ProfileConfig) -> None:
+    def start(self, profile: ProfileConfig, saved: SavedValues | None = None) -> None:
         """Install the profile's declarations and its ``on`` callbacks.
 
         Starting replaces a running profile: its own variables reset to their
         defaults, and shared variables keep their values unless the shared
         declarations changed. Every top-level state key whose value differs
         afterwards is reported with ``state.changed`` before the new callbacks
-        are installed, so values already built decode again.
+        are installed, so values already built decode again. A value in
+        ``saved`` that no longer fits its variable is logged and ignored.
         """
 
         self.stop()
@@ -256,8 +297,13 @@ class ProfileRuntime:
         if self._state.declarations(SHARED) != dict(profile.shared):
             self._state.undeclare(SHARED)
             self._state.declare(profile.shared, SHARED)
+            if saved is not None:
+                self._restore(profile.shared, saved.shared)
         self._state.undeclare(PROFILE)
         self._state.declare(profile.state, PROFILE)
+        self._profile_id = profile.id
+        if saved is not None:
+            self._restore(profile.state, saved.own)
         after = self._state.get(())
         assert isinstance(before, dict) and isinstance(after, dict)
         changed = sorted(key for key in before.keys() | after.keys() if not data_equal(before.get(key), after.get(key)))
@@ -274,6 +320,18 @@ class ProfileRuntime:
             self._unsubscribes.append(
                 self._dispatcher.add_raw_event_handler(event_name, self._node_callback_runner(event_name, refs_by_node))
             )
+
+    def _restore(self, variables: Mapping[StatePath, Variable], values: DataMap) -> None:
+        for path, variable in variables.items():
+            value: DataValue = values
+            for segment in path:
+                value = value.get(segment) if isinstance(value, dict) else None
+            if not variable.saved or value is None:
+                continue
+            try:
+                self._state.set(path, value)
+            except VariableError as error:
+                _logger.warning("Ignoring a saved value: %s", error)
 
     def stop(self) -> None:
         for unsubscribe in self._unsubscribes:
@@ -328,20 +386,30 @@ class ProfileRuntime:
     def _handle_state_set(self, arguments: StateSetArguments) -> MessageResult:
         if self._state.owner(arguments.path) == ENGINE:
             raise ValueError(f"Profiles cannot set engine-observed state {path_text(arguments.path)!r}")
-        return [state_changed(arguments.path)] if self._state.set(arguments.path, arguments.value) else []
+        return self._changed(arguments.path) if self._state.set(arguments.path, arguments.value) else []
 
     def _handle_state_append(self, arguments: StateAppendArguments) -> MessageResult:
         # The list is read when the action runs, so appends queued together all land, in order.
         if self._state.owner(arguments.path) == ENGINE:
             raise ValueError(f"Profiles cannot set engine-observed state {path_text(arguments.path)!r}")
         self._state.append(arguments.path, arguments.value)
-        return [state_changed(arguments.path)]
+        return self._changed(arguments.path)
 
     def _handle_state_add(self, arguments: StateAddArguments) -> MessageResult:
         # The value is read when the action runs, so additions queued together all count.
         if self._state.owner(arguments.path) == ENGINE:
             raise ValueError(f"Profiles cannot set engine-observed state {path_text(arguments.path)!r}")
-        return [state_changed(arguments.path)] if self._state.add(arguments.path, arguments.amount) else []
+        return self._changed(arguments.path) if self._state.add(arguments.path, arguments.amount) else []
+
+    def _changed(self, path: StatePath) -> MessageResult:
+        """Report a change a profile made, and ask to save the whole variable when it is declared ``saved``."""
+
+        variable = self._state.slot(path).variable
+        owner = self._state.owner(path)
+        if not self._state.declarations(owner)[variable].saved:
+            return [state_changed(path)]
+        profile = self._profile_id if owner == PROFILE else None
+        return [state_changed(path), state_save(profile, variable, self._state.get(variable))]
 
 
 class BindingFailed(ConfigError):

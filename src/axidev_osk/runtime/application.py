@@ -25,6 +25,7 @@ from ..messages import MessageResult
 from ..services import register_services
 from ..services.keyboard import KeyboardService
 from ..services.process import ProcessService
+from ..services.saved_state import SavedStateService
 from ..styles.theme import apply_theme
 from ..windows.builder import RuntimeWindow, build_profile_window
 from .app_messages import (
@@ -63,6 +64,10 @@ from .window_manager import WindowFactory, WindowManager
 _logger = logging.getLogger(__name__)
 
 
+def _has_panel(profile: ProfileConfig) -> bool:
+    return any(attachment.kind == "secure_input_panel" for attachment in profile.attachments)
+
+
 class ApplicationRuntime:
     """Own QApplication-facing lifecycle, services, the queue, and the running profile's windows."""
 
@@ -74,6 +79,8 @@ class ApplicationRuntime:
         services: ServiceRegistry | None = None,
         confirm_quit: bool = True,
         show_startup_windows: bool = True,
+        saved_state: SavedStateService | None = None,
+        needs_panel: bool = False,
     ) -> None:
         """Create the runtime for one root config.
 
@@ -83,6 +90,9 @@ class ApplicationRuntime:
             services: Optional pre-populated service registry for tests.
             confirm_quit: Whether quit requests may ask the profile before shutting down.
             show_startup_windows: Whether to show ``show_on_start`` windows immediately.
+            saved_state: Where saved variables and the last profile are kept; ``None`` keeps nothing.
+            needs_panel: Whether the app runs for the lock screen, which needs a profile with a
+                ``secure_input_panel``; a last profile without one is not started.
         """
 
         self._app = app
@@ -99,7 +109,10 @@ class ApplicationRuntime:
         self._keyboard = self._services.get("keyboard", KeyboardService)
         processes = ProcessService(parent=app)
         self._services.register("processes", processes)
-        engine = build_engine(self._dispatcher, keyboard=self._keyboard, processes=processes)
+        self._saved_state = saved_state
+        if saved_state is not None:
+            self._services.register("saved_state", saved_state)
+        engine = build_engine(self._dispatcher, keyboard=self._keyboard, processes=processes, saved_state=saved_state)
         self.engine = engine
         hot_corners = self._services.find("hot_corner")
         self._attachments = AttachmentRuntime(
@@ -109,7 +122,7 @@ class ApplicationRuntime:
             hot_corners=hot_corners if isinstance(hot_corners, HotCornerService) else None,
         )
         self._root: RootConfig = engine.decoder().decode_config(root_config)
-        self._profile: ProfileConfig = self._root.active
+        self._profile: ProfileConfig = self._first_profile(needs_panel)
         self._unbind_theme: Unsubscribe | None = None
         self._switching_to: str | None = None
         self._window_manager = WindowManager({})
@@ -173,6 +186,18 @@ class ApplicationRuntime:
             QTimer.singleShot(0, self._keyboard.publish_status)
         return self._app.exec()
 
+    def _first_profile(self, needs_panel: bool) -> ProfileConfig:
+        """The last profile used when the root config saves it and it can still run here, or the active one."""
+
+        saved = self._saved_state.profile if self._saved_state is not None and self._root.save_profile else None
+        if saved is None:
+            return self._root.active
+        profile = self._root.profiles.get(saved)
+        if profile is None or (needs_panel and not _has_panel(profile)):
+            _logger.warning("Starting profile %s: the last profile used, %s, cannot start here", self._root.active_profile, saved)
+            return self._root.active
+        return profile
+
     def _window_factory(self, profile: ProfileConfig, window_id: str) -> WindowFactory:
         window_config = profile.window(window_id)
 
@@ -189,7 +214,7 @@ class ApplicationRuntime:
 
         self._profile = profile
         engine = self.engine
-        engine.profile.start(profile)
+        engine.profile.start(profile, self._saved_state.values(profile.id) if self._saved_state is not None else None)
         for path, value in running_profile(list(self._root.profiles), profile.id).items():
             self._dispatcher.dispatch(*engine.profile.set_observed(path, value))
         theme = profile.theme
@@ -276,12 +301,14 @@ class ApplicationRuntime:
                 self._quit_controller.shutdown(1)
                 return []
             raise
+        if self._saved_state is not None and self._root.save_profile:
+            self._saved_state.save_profile(target.id)
         return []
 
     def _refuse_without_panel(self, target: ProfileConfig) -> None:
         """Reject a switch that would leave a prepared lock-screen panel without a window."""
 
-        if self._panel_prepared and not any(attachment.kind == "secure_input_panel" for attachment in target.attachments):
+        if self._panel_prepared and not _has_panel(target):
             raise ValueError(f"Profile {target.id!r} has no secure_input_panel attachment for the prepared lock-screen panel")
 
     def _show_start_windows(self) -> None:
