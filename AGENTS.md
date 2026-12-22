@@ -13,13 +13,13 @@ Every interaction reaches the profile. The widget, attachment, or service that s
 
 The keyboard you see when you start it is not built into the engine: it is the default profile, an ordinary configuration. Anything a profile can express with the engine's building blocks must be possible without changing the engine.
 
-Configs are written in Lua 5.4. `src/axidev_osk/lua_defaults/` holds the `axidev_osk` helpers, the standard library, and the default profile, all in Lua. The engine must not depend on any of them, so `config_files.py` loads the bundled config from there the way it loads a user's. Only `config_files.py`, which finds the files, and `lua/`, which runs them, handle Lua. The rest of the engine receives plain data and functions.
+Configs are written in Lua 5.4. `src/axidev_osk/lua_library/` holds the `axidev_osk` helpers and the standard library, which any config may use, and `src/axidev_osk/default_config/` holds the bundled config. The engine must not depend on any of them, so `config_files.py` loads the bundled config from there the way it loads a user's. Only `config_files.py`, which finds the files, and `lua/`, which runs them, handle Lua. The rest of the engine receives plain data and functions.
 
 ## The Three Layers
 
-- The engine is everything under `src/axidev_osk/` except `lua_defaults/`. It owns windows, widgets, the message queue, central state, platform integration, keyboard output, and process lifecycle. It knows no layout, no key behavior, and no profile policy.
-- The standard library, `lua_defaults/axidev_osk/std/`, holds keyboard conventions built only from the `axidev_osk` builders and actions. It is ordinary profile code that ships with the engine.
-- A profile is a root config map. The bundled one is `lua_defaults/axidev_osk/default_profile.lua`, and `tests/test_default_profile.py` holds it to the original keyboard's measurements.
+- The engine is everything under `src/axidev_osk/` except `lua_library/` and `default_config/`. It owns windows, widgets, the message queue, central state, platform integration, keyboard output, and process lifecycle. It knows no layout, no key behavior, and no profile policy.
+- The standard library, `lua_library/axidev_osk/std/`, holds keyboard conventions built only from the `axidev_osk` builders and actions. It is ordinary profile code that ships with the engine.
+- A config is a root config map that holds one or more profiles. The bundled one is `default_config/config.lua`, and `tests/test_default_config.py` holds its keyboard to the expected measurements.
 
 When you add something, ask whether a profile author should be able to change it. If yes, it belongs in a profile or in the standard library, not in the engine. Add to the engine only what a profile cannot build from the existing events, actions, and options, and add it in its most general form: an event that reports, an action that causes one effect, or an option with a default.
 
@@ -61,7 +61,7 @@ A feature starts in a profile. One that most profiles need is promoted to the st
 - `config/`: decoding of root configs and state declarations.
 - `config_check/` and `cli/check.py`: `axidev-osk check`.
 - `lua/`: the Lua state, and the conversion of values between it and the engine. `config_files.py`: where configs are looked for, and which one runs.
-- `lua_defaults/`: the `axidev_osk` helpers, the standard library, and the bundled config.
+- `lua_library/`: the `axidev_osk` helpers and the standard library. `default_config/`: the bundled config.
 
 ## How To Add Things
 
@@ -71,16 +71,16 @@ An attachment. Add its options record, with its defaults, and its decoder in `at
 
 An action or event. Write an arguments record, a decoder, and a constructor where Python code sends it, and register the name where the owning subsystem registers its messages. An action the application handles also goes in `APP_ACTION_DECODERS`. An event's record marks the values each field takes (`runtime/event_fields.py`), so `axidev-osk check` can call handlers with them. An event that reports an observation writes its observed variables with `set_observed`. Add the `axidev_osk` action builder if profiles should send it.
 
-A standard-library helper. Write it in `lua_defaults/axidev_osk/std/` using only `axidev_osk` builders and actions. Take an `opts` map and merge it last with `axidev_osk.merge`, so any field can be overridden. Put the arguments a caller names in one last `options` table and read it with `tables.options`, which rejects a name the helper does not take and a required one left out. Declare library state in the module's `STATE`; react to events through `std.with_handlers`. Test it in `tests/test_std_library.py`.
+A standard-library helper. Write it in `lua_library/axidev_osk/std/` using only `axidev_osk` builders and actions. Take an `opts` map and merge it last with `axidev_osk.merge`, so any field can be overridden. Put the arguments a caller names in one last `options` table and read it with `tables.options`, which rejects a name the helper does not take and a required one left out. Declare library state in the module's `STATE`; react to events through `std.with_handlers`. Test it in `tests/test_std_library.py`.
 
 A layout. Write a table from `std.board` positions to `std.layouts` entries, each sending a literal key name, and add it to the layouts the profile passes to `keys.at` and `wheel.wheel`.
 
-A profile change. Edit `lua_defaults/axidev_osk/default_profile.lua`. If you change the default keyboard on purpose, update the expected data in `tests/test_default_profile.py` in the same change and say so in the PR.
+A profile change. Edit `default_config/config.lua`. If you change the default keyboard on purpose, update the expected data in `tests/test_default_config.py` in the same change and say so in the PR.
 
 ## Avoid
 
 - A widget, attachment, or service deciding what an interaction means, such as moving a window on a drag or treating a right click as a left one, instead of reporting it.
-- Layout, legend, latch, or prompt logic anywhere outside `lua_defaults/` or a profile.
+- Layout, legend, latch, or prompt logic anywhere outside `lua_library/` or a config.
 - Services, widgets, or backends calling each other directly when a message can carry the request.
 - Lua values outside `lua/`, such as a Lua table kept by the engine.
 - Callables, Qt objects, or dataclass instances inside queue messages or profile state.

@@ -5,9 +5,10 @@
 -- prompts, and how corners and quit requests behave. The engine knows none of
 -- it.
 --
--- Another config can start from this one. It changes the tables below, such as
--- `THEMES` or `PROFILES`, before it calls `build_default_config`, or changes
--- what that returns.
+-- Another config can start from this one, which `require("axidev_osk.default_config")`
+-- gives as a module. It changes the tables below, such as `THEMES` or
+-- `PROFILES`, before it calls `build_default_config`, or changes what that
+-- returns.
 
 local axidev_osk = require("axidev_osk")
 local std = require("axidev_osk.std")
@@ -41,8 +42,8 @@ local PROMPT_OPTS = { overlay = OVERLAY, default_close = false }
 -- or one of the profile's own buttons, "ghost" or "ctrl-space", then its row,
 -- column in quarter units, and width in key units.
 M.SPOTS = tables.extend({}, std.board.TKL, {
-	{ "ctrl-space", 0, 64, 1.0 },
-	{ "ghost", 2, 54, 1.0 },
+	{ "ghost", 0, 64, 1.0 },
+	{ "ctrl-space", 2, 54, 1.0 },
 })
 
 --- The themes the menu offers before the installed Qt styles; the first is the one used when the saved theme is gone.
@@ -692,4 +693,8 @@ function M.build_default_config()
 	})
 end
 
-return M
+-- `require` passes the module's name; the app runs the file without one.
+if ... then
+	return M
+end
+return M.build_default_config()

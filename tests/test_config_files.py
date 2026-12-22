@@ -18,7 +18,7 @@ from axidev_osk.config_files import ConfigSource, config_sources
 from axidev_osk.runtime.application import ApplicationRuntime
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
-from lua_modules import default_profile, failures
+from lua_modules import default_config, failures
 from support import RecordingBackend, expect_logs, find_node, qt_app
 
 BUNDLED = "the bundled config"
@@ -48,7 +48,7 @@ return axidev_osk.config({
 
 # The bundled keyboard with one more theme and another opening layout.
 CHANGED = """
-local default = require("axidev_osk.default_profile")
+local default = require("axidev_osk.default_config")
 local themes = require("axidev_osk.std").themes
 
 table.insert(default.THEMES, themes.theme("Forest", {
@@ -134,14 +134,14 @@ class TestRunning:
         window = runtime._window_manager.get("pad")
         assert window is not None and window.isVisible()
         assert window.windowTitle() == "User"
-        assert runtime._window_manager.get(default_profile.KEYBOARD) is None
+        assert runtime._window_manager.get(default_config.KEYBOARD) is None
 
     def test_a_file_may_change_one_part_of_the_bundled_keyboard(self, request: pytest.FixtureRequest, folders: tuple[Path, Path]) -> None:
         _write(folders[0], CHANGED)
 
         runtime = _runtime(request, config_sources())
 
-        window = runtime._window_manager.get(default_profile.KEYBOARD)
+        window = runtime._window_manager.get(default_config.KEYBOARD)
         assert window is not None and window.isVisible()
         assert find_node(window, "key:AD01").text() == "'"  # type: ignore[attr-defined]
         assert find_node(window, "keyboard:theme-menu:choice:2").text() == "Forest"  # type: ignore[attr-defined]
@@ -167,7 +167,7 @@ class TestRunning:
         with expect_logs(caplog, "ERROR", "axidev_osk.config_files"):
             runtime = _runtime(request, config_sources())
 
-        assert _shown(runtime, default_profile.KEYBOARD)
+        assert _shown(runtime, default_config.KEYBOARD)
         assert _shown(runtime, failures.NOTICE)
         notice = runtime._window_manager.get(failures.NOTICE)
         assert notice is not None
@@ -184,7 +184,7 @@ class TestRunning:
         with expect_logs(caplog, "ERROR", "axidev_osk.config_files"):
             runtime = _runtime(request, config_sources())
 
-        assert _shown(runtime, default_profile.KEYBOARD)
+        assert _shown(runtime, default_config.KEYBOARD)
         assert _shown(runtime, failures.NOTICE)
 
     def test_the_lock_screen_skips_a_config_that_has_nothing_to_show_there(
@@ -195,7 +195,7 @@ class TestRunning:
         with expect_logs(caplog, "ERROR", "axidev_osk.config_files"):
             runtime = _runtime(request, config_sources(), ("lock",), needs_panel=True)
 
-        assert _shown(runtime, default_profile.KEYBOARD)
+        assert _shown(runtime, default_config.KEYBOARD)
 
     def test_a_broken_user_file_gives_way_to_the_machines(
         self, request: pytest.FixtureRequest, folders: tuple[Path, Path], caplog: pytest.LogCaptureFixture
@@ -218,7 +218,7 @@ class TestRunning:
         with expect_logs(caplog, "ERROR", "axidev_osk.config_files"):
             runtime = _runtime(request, config_sources(), (context,))
 
-        assert _shown(runtime, default_profile.KEYBOARD)
+        assert _shown(runtime, default_config.KEYBOARD)
         assert not _shown(runtime, failures.NOTICE)
 
 

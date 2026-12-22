@@ -2,8 +2,8 @@
 
 A config is a Lua file that returns a root config table. The first file found
 is used, and replaces the others entirely. ``require`` in it finds the bundled
-modules, such as ``axidev_osk`` and ``axidev_osk.default_profile``, then the
-files beside the config.
+modules, ``axidev_osk``, those under it, and the bundled config as
+``axidev_osk.default_config``, then the files beside the config.
 """
 
 from __future__ import annotations
@@ -21,8 +21,11 @@ from .lua import LuaRuntime
 
 _logger = logging.getLogger(__name__)
 
-BUNDLED = Path(str(files("axidev_osk"))) / "lua_defaults"
+_PACKAGE = Path(str(files("axidev_osk")))
+LIBRARY = _PACKAGE / "lua_library"
 FILE_NAME = "config.lua"
+DEFAULT_CONFIG = _PACKAGE / "default_config" / FILE_NAME
+MODULES = {"axidev_osk.default_config": DEFAULT_CONFIG}
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,11 +56,11 @@ class ChosenConfig:
 
 
 def file_source(path: Path) -> ConfigSource:
-    return ConfigSource(str(path), lambda: LuaRuntime((BUNDLED, path.parent)).run_file(path))
+    return ConfigSource(str(path), lambda: LuaRuntime((LIBRARY, path.parent), MODULES).run_file(path))
 
 
 def bundled_source() -> ConfigSource:
-    return ConfigSource("the bundled config", lambda: LuaRuntime((BUNDLED,)).run_file(BUNDLED / FILE_NAME))
+    return ConfigSource("the bundled config", lambda: LuaRuntime((LIBRARY,), MODULES).run_file(DEFAULT_CONFIG))
 
 
 def config_sources() -> list[ConfigSource]:

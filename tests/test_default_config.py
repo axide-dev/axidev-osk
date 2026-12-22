@@ -20,7 +20,7 @@ from axidev_osk.nodes import BUTTON_PRESSED, BUTTON_RELEASED
 from axidev_osk.runtime.app_messages import window_close_requested
 from axidev_osk.runtime.engine_messages import input_key, keyboard_status_changed, window_state_changed
 from axidev_osk.runtime.profile_runtime import state_set
-from lua_modules import build_default_config, default_profile, windows
+from lua_modules import build_default_config, default_config, windows
 from support import (
     RecordingBackend,
     build_window,
@@ -32,7 +32,7 @@ from support import (
     wait_until,
 )
 
-KEYBOARD_OPACITY = default_profile.KEYBOARD_OPACITY
+KEYBOARD_OPACITY = default_config.KEYBOARD_OPACITY
 GHOST_OPACITY = windows.GHOST_OPACITY
 
 _MODIFIERS = {"LFSH", "RTSH", "LCTL", "RCTL", "LWIN", "RWIN", "LALT", "RALT"}
@@ -386,7 +386,7 @@ EXPECTED_GRID = [
     (0, 40, 1, 4, 32, 32, 'F10'),
     (0, 44, 1, 4, 32, 32, 'F11'),
     (0, 48, 1, 4, 32, 32, 'F12'),
-    (0, 52, 1, 4, 32, 32, 'Ctrl\nSpace'),
+    (0, 52, 1, 4, 32, 32, 'Ghost'),
     (0, 60, 1, 4, 32, 32, 'PrtSc'),
     (0, 64, 1, 4, 32, 32, 'ScrLk'),
     (0, 68, 1, 4, 32, 32, 'Pause'),
@@ -420,7 +420,7 @@ EXPECTED_GRID = [
     (2, 42, 1, 4, 32, 32, 'p'),
     (2, 46, 1, 4, 32, 32, '['),
     (2, 50, 1, 4, 32, 32, ']'),
-    (2, 54, 1, 4, 32, 32, 'Ghost'),
+    (2, 54, 1, 4, 32, 32, 'Ctrl\nSpace'),
     (2, 60, 1, 4, 32, 32, 'Del'),
     (2, 64, 1, 4, 32, 32, 'End'),
     (2, 68, 1, 4, 32, 32, 'PgDn'),
@@ -481,7 +481,7 @@ EXPECTED_LOCATOR_COLORS = {
     'key:FK10': '#b38600',
     'key:FK11': '#002bff',
     'key:FK12': '#ff8000',
-    'ctrl-space': '#00d4ff',
+    'ctrl-space': '#00b395',
     'key:PRSC': '#ff0080',
     'key:SCLK': '#0059b3',
     'key:PAUS': '#b32d00',
@@ -515,7 +515,7 @@ EXPECTED_LOCATOR_COLORS = {
     'key:AD10': '#b3002d',
     'key:AD11': '#00ff80',
     'key:AD12': '#ff0080',
-    'ghost': '#00b395',
+    'ghost': '#00d4ff',
     'key:DELE': '#b3002d',
     'key:END': '#00d4ff',
     'key:PGDN': '#ff8000',

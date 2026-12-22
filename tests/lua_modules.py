@@ -12,11 +12,11 @@ from typing import Any
 
 from lupa import lua54
 
-from axidev_osk.config_files import BUNDLED
+from axidev_osk.config_files import LIBRARY, MODULES
 from axidev_osk.lua import LuaRuntime
 from axidev_osk.lua.runtime import LuaFunction
 
-_runtime = LuaRuntime((BUNDLED,))
+_runtime = LuaRuntime((LIBRARY,), MODULES)
 _helpers = _runtime._protected(
     _runtime._lua.execute,
     """
@@ -153,7 +153,7 @@ def lua_module(name: str) -> Any:
 
 
 axidev_osk = lua_module("axidev_osk")
-default_profile = lua_module("axidev_osk.default_profile")
+default_config = lua_module("axidev_osk.default_config")
 std = lua_module("axidev_osk.std")
 context, controls, failures, keys, layouts, locator, prompts, themes, wheel, windows = (
     lua_module(f"axidev_osk.std.{name}")
@@ -162,4 +162,4 @@ context, controls, failures, keys, layouts, locator, prompts, themes, wheel, win
 
 
 def build_default_config() -> dict[str, Any]:
-    return default_profile.build_default_config()
+    return default_config.build_default_config()

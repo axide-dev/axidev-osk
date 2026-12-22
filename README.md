@@ -89,7 +89,7 @@ A config is a Lua 5.4 file called `config.lua` that returns the keyboard to run.
 A config replaces the ones after it entirely. To keep the bundled keyboard and change a part of it, load it in your config and modify it there. For example, this config adds a theme to the Theme menu and uses the Dvorak layout until you pick another one in the Layout menu:
 
 ```lua
-local default = require("axidev_osk.default_profile")
+local default = require("axidev_osk.default_config")
 local themes = require("axidev_osk.std").themes
 
 table.insert(default.THEMES, themes.theme("Forest", {
@@ -128,7 +128,7 @@ return axidev_osk.config({
 
 `require` also finds the Lua files next to your `config.lua`, so you can split a config into several files.
 
-The Lua files in [`src/axidev_osk/lua_defaults/axidev_osk/`](./src/axidev_osk/lua_defaults/axidev_osk/) hold what you can build with, and each one says at its top what it offers. The bundled keyboard is [`default_profile.lua`](./src/axidev_osk/lua_defaults/axidev_osk/default_profile.lua).
+The Lua files in [`src/axidev_osk/lua_library/axidev_osk/`](./src/axidev_osk/lua_library/axidev_osk/) hold what you can build with, and each one says at its top what it offers. The bundled keyboard is [`default_config/config.lua`](./src/axidev_osk/default_config/config.lua).
 
 Check a config before you use it. The command tries its buttons and the other events it handles, without starting the keyboard, and lists the problems it finds:
 
