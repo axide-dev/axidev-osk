@@ -42,8 +42,8 @@ local PROMPT_OPTS = { overlay = OVERLAY, default_close = false }
 -- or one of the profile's own buttons, "ghost" or "ctrl-space", then its row,
 -- column in quarter units, and width in key units.
 M.SPOTS = tables.extend({}, std.board.TKL, {
-	{ "ctrl-space", 0, 64, 1.0 },
-	{ "ghost", 2, 54, 1.0 },
+	{ "ghost", 0, 64, 1.0 },
+	{ "ctrl-space", 2, 54, 1.0 },
 })
 
 --- The themes the menu offers before the installed Qt styles; the first is the one used when the saved theme is gone.
