@@ -14,10 +14,10 @@ from axidev_osk.runtime.profile_runtime import state_add, state_append, state_se
 from axidev_osk.runtime.registries import ServiceRegistry
 from axidev_osk.services.keyboard import KeyboardService
 from axidev_osk.services.saved_state import SavedStateService
-from lua_modules import axidev_osk, build_default_config, default_profile
+from lua_modules import axidev_osk, build_default_config, default_config
 from support import RecordingBackend, config_source, expect_logs, find_node, qt_app, wait_until
 
-KEYBOARD = default_profile.KEYBOARD
+KEYBOARD = default_config.KEYBOARD
 
 
 def _root() -> dict[str, Any]:

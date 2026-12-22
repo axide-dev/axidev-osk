@@ -51,10 +51,11 @@ class LuaFunction:
 
 
 class LuaRuntime:
-    """A Lua state whose ``require`` searches ``folders``, the first one first."""
+    """A Lua state whose ``require`` finds ``modules`` by name, then searches ``folders``, the first one first."""
 
-    def __init__(self, folders: Sequence[Path]) -> None:
+    def __init__(self, folders: Sequence[Path], modules: Mapping[str, Path] | None = None) -> None:
         self._folders = tuple(folders)
+        self._modules = dict(modules or {})
         runtime_type: Any = lua54.LuaRuntime
         self._lua: Any = runtime_type(register_eval=False, register_builtins=False, unpack_returned_tuples=True)
         engine = self._lua.table_from(
@@ -177,6 +178,9 @@ class LuaRuntime:
         return result if isinstance(result, tuple) else (result,)
 
     def _find_module(self, module: str) -> tuple[str | None, str]:
+        if module in self._modules:
+            path = self._modules[module]
+            return _read_source(path), f"{path.parent.name}/{path.name}"
         relative = Path(*module.split("."))
         tried: list[str] = []
         for folder in self._folders:

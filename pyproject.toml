@@ -33,7 +33,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-"axidev_osk" = ["lua/*.lua", "lua_defaults/**/*.lua"]
+"axidev_osk" = ["lua/*.lua", "lua_library/**/*.lua", "default_config/*.lua"]
 "axidev_osk.assets" = ["*.ico", "*.svg"]
 
 [tool.pytest.ini_options]

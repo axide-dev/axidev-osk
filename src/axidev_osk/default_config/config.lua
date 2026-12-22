@@ -5,9 +5,10 @@
 -- prompts, and how corners and quit requests behave. The engine knows none of
 -- it.
 --
--- Another config can start from this one. It changes the tables below, such as
--- `THEMES` or `PROFILES`, before it calls `build_default_config`, or changes
--- what that returns.
+-- Another config can start from this one, which `require("axidev_osk.default_config")`
+-- gives as a module. It changes the tables below, such as `THEMES` or
+-- `PROFILES`, before it calls `build_default_config`, or changes what that
+-- returns.
 
 local axidev_osk = require("axidev_osk")
 local std = require("axidev_osk.std")
@@ -692,4 +693,8 @@ function M.build_default_config()
 	})
 end
 
-return M
+-- `require` passes the module's name; the app runs the file without one.
+if ... then
+	return M
+end
+return M.build_default_config()

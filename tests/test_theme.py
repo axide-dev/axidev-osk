@@ -16,7 +16,7 @@ from axidev_osk.messages import RuntimeEvent
 from axidev_osk.runtime.engine_messages import input_key, system_theme_changed
 from axidev_osk.runtime.profile_runtime import state_set
 from axidev_osk.styles.theme import AppTheme, installed_styles, widgets_kept
-from lua_modules import axidev_osk, build_default_config, default_profile, themes
+from lua_modules import axidev_osk, build_default_config, default_config, themes
 from support import (
     FakeOverlay,
     RecordingBackend,
@@ -355,9 +355,9 @@ class TestCustomThemes:
     def _keyboard(
         self, request: pytest.FixtureRequest, app: QApplication, *added: dict[str, Any]
     ) -> KeyboardLook:
-        listed = default_profile.THEMES
-        request.addfinalizer(lambda: setattr(default_profile, "THEMES", listed))
-        default_profile.THEMES = [*listed, *added]
+        listed = default_config.THEMES
+        request.addfinalizer(lambda: setattr(default_config, "THEMES", listed))
+        default_config.THEMES = [*listed, *added]
         return KeyboardLook(request, app)
 
     def test_a_theme_in_the_list_is_in_the_menu_and_colors_the_keyboard(
