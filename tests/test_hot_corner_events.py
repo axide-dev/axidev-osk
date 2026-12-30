@@ -5,15 +5,22 @@ from collections.abc import Iterator
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect
+from PySide6.QtWidgets import QWidget
 
-from axidev_osk.hot_corner.controller import HotCornerWindowToggleController, ScreenCorner
+from axidev_osk.hot_corner.controller import (
+    HotCornerIndicator,
+    HotCornerOverlayController,
+    HotCornerSensorWindow,
+    HotCornerWindowToggleController,
+    ScreenCorner,
+)
 from axidev_osk.hot_corner.service import HotCornerService
 from axidev_osk.messages import MessageResult
 from axidev_osk.runtime.app_messages import HOT_CORNER_TRIGGERED, HotCornerTriggeredArguments
 from axidev_osk.runtime.engine_messages import display_configuration_changed
 from axidev_osk.windows.overlay.always_on_top import OverlayBackend
-from support import RecordingBackend, hot_corner_config, make_test_engine, qt_app
+from support import RecordingBackend, hot_corner_config, make_test_engine, qt_app, wait_until
 
 
 class FakeOverlayController:
@@ -73,7 +80,7 @@ class TestHotCornerEvent:
 
         try:
             controller._active_corner = ScreenCorner.BOTTOM_LEFT
-            controller._active_screen = self.app.primaryScreen()
+            controller._active_screen_name = self.app.primaryScreen().name()
             controller._entered_at = time.monotonic() - 1
             with patch.object(controller, "_show_indicator_for_screen"):
                 controller._poll_active_sensor()
@@ -135,6 +142,55 @@ class TestHotCornerService:
     @pytest.fixture(autouse=True)
     def _app(self) -> None:
         self.app = qt_app()
+
+    def test_corners_still_trigger_after_the_previous_profile_s_window_is_deleted(self) -> None:
+        """A profile switch starts the new corners before Qt deletes the old window, which may own the screen object."""
+
+        engine = make_test_engine(RecordingBackend())
+        events: list[HotCornerTriggeredArguments] = []
+        engine.dispatcher.add_event_handler(HOT_CORNER_TRIGGERED, lambda event: events.append(event) or [])
+        service = HotCornerService()
+        service.start(engine.dispatcher)
+        old_window = QWidget()
+        old_window.screen()
+        old_window.deleteLater()
+
+        with patch.object(HotCornerOverlayController, "_detect_backend", return_value=OverlayBackend.X11_UTILITY_BRIDGE):
+            service.configure(hot_corner_config(dwell_ms=1), frozenset({"top_left"}))
+        try:
+            QCoreApplication.sendPostedEvents(old_window, QEvent.Type.DeferredDelete)
+            assert service._controller is not None
+            service._controller._sensor_handles[0].window.entered.emit()
+            wait_until(lambda: events)
+
+            assert events == [HotCornerTriggeredArguments(corner="top_left")]
+        finally:
+            service.stop()
+
+    def test_replaced_and_cleared_corners_leave_no_controller_or_window_behind(self) -> None:
+        def alive() -> tuple[int, int, int]:
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            windows = self.app.topLevelWidgets()
+            return (
+                len(parent.findChildren(HotCornerWindowToggleController)),
+                sum(isinstance(window, HotCornerSensorWindow) for window in windows),
+                sum(isinstance(window, HotCornerIndicator) for window in windows),
+            )
+
+        parent = QObject()
+        service = HotCornerService(parent=parent)
+        _, sensors, indicators = alive()
+        service.start(make_test_engine(RecordingBackend()).dispatcher)
+        screens = len(self.app.screens())
+        with patch.object(HotCornerOverlayController, "_detect_backend", return_value=OverlayBackend.X11_UTILITY_BRIDGE):
+            for dwell_ms in (150, 300, 450):
+                service.configure(hot_corner_config(dwell_ms=dwell_ms), frozenset({"top_left"}))
+        try:
+            assert alive() == (1, sensors + screens, indicators + 1)
+            service.clear()
+            assert alive() == (0, sensors, indicators)
+        finally:
+            service.stop()
 
     def test_start_without_configuration_builds_no_controller(self) -> None:
         engine = make_test_engine(RecordingBackend())

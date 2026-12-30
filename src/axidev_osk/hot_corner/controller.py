@@ -226,6 +226,22 @@ class HotCornerOverlayController:
         return screen.geometry()
 
 
+def _connected_screens() -> list[QScreen]:
+    app = cast("QGuiApplication | None", QGuiApplication.instance())
+    return app.screens() if app is not None else []
+
+
+def _connected_screen(name: str | None) -> QScreen | None:
+    """Look a screen up by name each time it is used.
+
+    PySide ties a ``QScreen`` object to the first window whose ``screen()``
+    returned it, and invalidates that object with the window while the screen
+    stays connected. Never keep a ``QScreen`` between events.
+    """
+
+    return next((screen for screen in _connected_screens() if screen.name() == name), None)
+
+
 class HotCornerOverlay(Protocol):
     """Overlay operations used by indicator and sensor windows."""
 
@@ -255,15 +271,21 @@ class HotCornerSensorHandle:
 
     Attributes:
         corner: Corner observed by the sensor window.
-        screen: Screen that hosts the sensor window.
+        screen_name: Name of the screen that hosts the sensor window.
         window: Input sensor widget.
         overlay: Platform overlay controller for the sensor widget.
     """
 
     corner: ScreenCorner
-    screen: QScreen
+    screen_name: str
     window: "HotCornerSensorWindow"
     overlay: HotCornerOverlay
+
+    @property
+    def screen(self) -> QScreen | None:
+        """The hosting screen, or ``None`` once it is disconnected."""
+
+        return _connected_screen(self.screen_name)
 
 
 class HotCornerIndicator(QWidget):
@@ -386,7 +408,7 @@ class HotCornerWindowToggleController(QObject):
         self._config = config
         self._corners = frozenset(corner for corner in ScreenCorner if corners is None or corner.value in corners)
         self._active_corner: ScreenCorner | None = None
-        self._active_screen: QScreen | None = None
+        self._active_screen_name: str | None = None
         self._entered_at = 0.0
         self._triggered_corner: ScreenCorner | None = None
         self._indicator = HotCornerIndicator(config=self._config)
@@ -406,6 +428,9 @@ class HotCornerWindowToggleController(QObject):
     def start(self) -> None:
         """Start hot-corner sensing and dwell polling."""
 
+        app = cast("QGuiApplication | None", QGuiApplication.instance())
+        if app is not None:
+            app.screenRemoved.connect(self._screen_removed)
         self.refresh_screen_configuration()
         self._show_sensor_windows()
         self._timer.start()
@@ -413,10 +438,22 @@ class HotCornerWindowToggleController(QObject):
     def stop(self) -> None:
         """Stop sensing, hide helper windows, and clear dwell state."""
 
+        app = cast("QGuiApplication | None", QGuiApplication.instance())
+        if app is not None and self._timer.isActive():
+            app.screenRemoved.disconnect(self._screen_removed)
         self._timer.stop()
         self._indicator.hide()
         self._hide_sensor_windows()
         self._reset_corner_tracking()
+
+    def release(self) -> None:
+        """Delete the stopped controller and its helper windows; it cannot start again."""
+
+        for name in {handle.screen_name for handle in self._sensor_handles}:
+            self._release_sensors(name)
+        self._indicator_overlay.release_resources()
+        self._indicator.deleteLater()
+        self.deleteLater()
 
     def _poll(self) -> None:
         if self._use_sensor_windows:
@@ -431,27 +468,31 @@ class HotCornerWindowToggleController(QObject):
         self._reset_corner_tracking()
         if not self._use_sensor_windows:
             return
-        app = cast("QGuiApplication | None", QGuiApplication.instance())
-        screens = app.screens() if app is not None else []
-        retained: list[HotCornerSensorHandle] = []
-        for handle in self._sensor_handles:
-            if handle.screen in screens:
-                retained.append(handle)
-            else:
-                handle.overlay.release_resources()
-                handle.window.entered.disconnect()
-                handle.window.left.disconnect()
-                handle.window.hide()
-                handle.window.deleteLater()
-        known_screens = {handle.screen for handle in retained}
-        self._sensor_handles = retained + self._create_sensor_handles(
-            [screen for screen in screens if screen not in known_screens]
-        )
+        screens = _connected_screens()
+        names = {screen.name() for screen in screens}
+        for name in {handle.screen_name for handle in self._sensor_handles} - names:
+            self._release_sensors(name)
+        known = {handle.screen_name for handle in self._sensor_handles}
+        self._sensor_handles += self._create_sensor_handles([screen for screen in screens if screen.name() not in known])
         if self._timer.isActive():
             self._show_sensor_windows()
         else:
             for handle in self._sensor_handles:
                 self._position_sensor_window(handle)
+
+    def _screen_removed(self, screen: QScreen) -> None:
+        # A screen that comes back under the same name is a new output, which the old surfaces cannot use.
+        self._release_sensors(screen.name())
+
+    def _release_sensors(self, screen_name: str) -> None:
+        released = [handle for handle in self._sensor_handles if handle.screen_name == screen_name]
+        self._sensor_handles = [handle for handle in self._sensor_handles if handle.screen_name != screen_name]
+        for handle in released:
+            handle.overlay.release_resources()
+            handle.window.entered.disconnect()
+            handle.window.left.disconnect()
+            handle.window.hide()
+            handle.window.deleteLater()
 
     def _poll_cursor(self) -> None:
         cursor_pos = QCursor.pos()
@@ -493,7 +534,8 @@ class HotCornerWindowToggleController(QObject):
         self._emit_hot_corner_triggered(corner)
 
     def _poll_active_sensor(self) -> None:
-        if self._active_corner is None or self._active_screen is None or not self._config.fires_on_rest:
+        screen = _connected_screen(self._active_screen_name)
+        if self._active_corner is None or screen is None or not self._config.fires_on_rest:
             self._indicator.hide()
             return
 
@@ -504,7 +546,7 @@ class HotCornerWindowToggleController(QObject):
 
         elapsed_ms = (now - self._entered_at) * 1000
         progress = elapsed_ms / max(1, self._config.dwell_ms)
-        self._show_indicator_for_screen(self._active_corner, self._active_screen, progress)
+        self._show_indicator_for_screen(self._active_corner, screen, progress)
         if elapsed_ms < self._config.dwell_ms:
             return
 
@@ -517,7 +559,7 @@ class HotCornerWindowToggleController(QObject):
 
     def _reset_corner_tracking(self) -> None:
         self._active_corner = None
-        self._active_screen = None
+        self._active_screen_name = None
         self._entered_at = 0.0
         self._triggered_corner = None
 
@@ -631,8 +673,7 @@ class HotCornerWindowToggleController(QObject):
     def _create_sensor_handles(self, screens: list[QScreen] | None = None) -> list[HotCornerSensorHandle]:
         handles: list[HotCornerSensorHandle] = []
         if screens is None:
-            app = cast("QGuiApplication | None", QGuiApplication.instance())
-            screens = app.screens() if app is not None else []
+            screens = _connected_screens()
         for screen in screens:
             for corner in ScreenCorner:
                 if corner not in self._corners:
@@ -641,7 +682,7 @@ class HotCornerWindowToggleController(QObject):
                 overlay = configure_hot_corner_overlay(sensor_window)
                 handle = HotCornerSensorHandle(
                     corner=corner,
-                    screen=screen,
+                    screen_name=screen.name(),
                     window=sensor_window,
                     overlay=overlay,
                 )
@@ -663,8 +704,11 @@ class HotCornerWindowToggleController(QObject):
             handle.window.hide()
 
     def _position_sensor_window(self, handle: HotCornerSensorHandle) -> None:
-        handle.overlay.set_screen(handle.screen)
-        geometry = self._usable_geometry(handle.screen, handle.overlay)
+        screen = handle.screen
+        if screen is None:
+            return
+        handle.overlay.set_screen(screen)
+        geometry = self._usable_geometry(screen, handle.overlay)
         handle.overlay.move_to_anchored(
             self._sensor_position(geometry, handle.corner),
             anchors=self._corner_anchors(handle.corner),
@@ -672,19 +716,20 @@ class HotCornerWindowToggleController(QObject):
         )
 
     def _sensor_entered(self, handle: HotCornerSensorHandle) -> None:
-        if self._triggered_corner == handle.corner and self._active_screen is handle.screen:
+        if self._triggered_corner == handle.corner and self._active_screen_name == handle.screen_name:
             return
 
         self._dispatcher.post(hot_corner_entered(handle.corner.value))
         self._active_corner = handle.corner
-        self._active_screen = handle.screen
+        self._active_screen_name = handle.screen_name
         self._entered_at = time.monotonic()
         self._triggered_corner = None
-        if self._config.fires_on_rest:
-            self._show_indicator_for_screen(handle.corner, handle.screen, 0.0)
+        screen = handle.screen
+        if self._config.fires_on_rest and screen is not None:
+            self._show_indicator_for_screen(handle.corner, screen, 0.0)
 
     def _sensor_left(self, handle: HotCornerSensorHandle) -> None:
-        if self._active_corner != handle.corner or self._active_screen is not handle.screen:
+        if self._active_corner != handle.corner or self._active_screen_name != handle.screen_name:
             return
         self._dispatcher.post(hot_corner_left(handle.corner.value))
         self._indicator.hide()
