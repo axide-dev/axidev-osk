@@ -4,6 +4,7 @@ import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -179,14 +180,17 @@ class FakeOverlayController:
 
 class FakeSignal:
     def __init__(self) -> None:
-        self.callbacks: list[Callable[[QRect], None]] = []
+        self.callbacks: list[Callable[[Any], None]] = []
 
-    def connect(self, callback: Callable[[QRect], None]) -> None:
+    def connect(self, callback: Callable[[Any], None]) -> None:
         self.callbacks.append(callback)
 
-    def emit(self, geometry: QRect) -> None:
-        for callback in self.callbacks:
-            callback(geometry)
+    def disconnect(self, callback: Callable[[Any], None]) -> None:
+        self.callbacks.remove(callback)
+
+    def emit(self, value: object) -> None:
+        for callback in tuple(self.callbacks):
+            callback(value)
 
 
 class FakeScreen:
@@ -1180,14 +1184,14 @@ class TestHotCornerController:
                 first_handles = [h for h in controller._sensor_handles if h.screen is first]
                 second_handles = [h for h in controller._sensor_handles if h.screen is second]
                 controller._sensor_entered(second_handles[0])
-                assert controller._active_screen is second
+                assert controller._active_screen_name == "second"
                 assert controller._indicator_overlay.screen is second
 
                 app.screens.return_value = [first]
                 controller.refresh_screen_configuration()
 
                 assert controller._sensor_handles == first_handles
-                assert controller._active_screen is None
+                assert controller._active_screen_name is None
                 assert not controller._indicator.isVisible()
                 for handle in second_handles:
                     assert handle.overlay.released
@@ -1219,6 +1223,31 @@ class TestHotCornerController:
                 controller.stop()
                 for handle in controller._sensor_handles:
                     handle.window.deleteLater()
+                controller._indicator.deleteLater()
+
+    def test_a_screen_replaced_under_the_same_name_gets_new_sensors(self) -> None:
+        app = Mock()
+        app.screenRemoved = FakeSignal()
+        app.screens.return_value = [old := FakeScreen(QRect(0, 0, 800, 600), name="only")]
+        with patch(
+            "axidev_osk.hot_corner.controller.configure_hot_corner_overlay",
+            side_effect=lambda _window: FakeOverlayController(OverlayBackend.WAYLAND_LAYER_SHELL),
+        ), patch("axidev_osk.hot_corner.controller.QGuiApplication.instance", return_value=app):
+            controller = HotCornerWindowToggleController(self.dispatcher, config=hot_corner_config())
+            try:
+                controller.start()
+                before = list(controller._sensor_handles)
+
+                # Both changes reach the controller as one notification, after the replacement is connected.
+                app.screenRemoved.emit(old)
+                app.screens.return_value = [FakeScreen(QRect(0, 0, 800, 600), name="only")]
+                controller.refresh_screen_configuration()
+
+                assert len(controller._sensor_handles) == len(ScreenCorner)
+                assert not any(handle in before for handle in controller._sensor_handles)
+                assert all(handle.window.isVisible() for handle in controller._sensor_handles)
+            finally:
+                controller.stop()
                 controller._indicator.deleteLater()
 
     def test_sensor_window_polling_uses_active_sensor(self) -> None:

@@ -78,3 +78,4 @@ class HotCornerService:
         self._controller = None
         if controller is not None:
             controller.stop()
+            controller.release()
